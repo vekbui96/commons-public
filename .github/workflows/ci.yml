@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Format · Typecheck · Lint · Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # node:sqlite needs Node 24 (server-pc runs 24 too).
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Verify (format, typecheck, lint, test)
+        run: npm run verify
+      - name: Build (plain JS in dist/)
+        run: npm run build
+      - name: Boot smoke test (compiled, production mode)
+        run: |
+          NODE_ENV=production GATEWAY_PORT=8792 \
+            GATEWAY_SNAPSHOT_PATH="$RUNNER_TEMP/public-tags.json" GATEWAY_DB_PATH="$RUNNER_TEMP/public.db" \
+            node dist/index.js &
+          for i in $(seq 1 20); do
+            if body=$(curl -fsS http://127.0.0.1:8792/health); then
+              echo "$body"
+              echo "$body" | grep -q '"service":"commons-public"' || exit 1
+              code=$(curl -s -o "$RUNNER_TEMP/tag.json" -w '%{http_code}' http://127.0.0.1:8792/public/v1/nfc/t/abc)
+              echo "/public/v1/nfc/t/abc -> $code $(cat "$RUNNER_TEMP/tag.json")"
+              [ "$code" = "404" ] && grep -q '"error":"tag_unavailable"' "$RUNNER_TEMP/tag.json" && exit 0
+              exit 1
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Contract file is the one commons-api has
+        run: |
+          curl -fsS https://raw.githubusercontent.com/vekbui96/commons-api/main/docs/nfc-controls-contract.md -o "$RUNNER_TEMP/contract.md"
+          diff -u "$RUNNER_TEMP/contract.md" docs/nfc-controls-contract.md

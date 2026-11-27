@@ -1,0 +1,28 @@
+import { loadConfig } from "./config";
+import { createGateway } from "./server";
+import { createSnapshot } from "./snapshot";
+import { openStore } from "./store";
+
+// The only entry point: one process, one loopback port (8792), exposed by Funnel :10000.
+const config = loadConfig();
+const store = openStore(config.dbPath);
+const snapshot = createSnapshot(config.snapshotPath);
+const server = createGateway({ snapshot, store }).listen(config.port, config.host, () => {
+  console.log(
+    `${new Date().toISOString()} commons-public listening on http://${config.host}:${config.port} (snapshot ${snapshot.status()})`,
+  );
+});
+server.headersTimeout = 10_000;
+server.requestTimeout = 15_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 50;
+
+const stop = () => {
+  server.close(() => {
+    store.close();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 3000).unref();
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
