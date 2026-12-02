@@ -137,6 +137,19 @@ files that _Users_ / _Authenticated Users_ can read elsewhere on the box (e.g. C
 it holds no secret to steal. LocalSystem (what the other services use) would give
 full control of the machine instead, which is why it is not used here.
 
+**Private service settings.** NSSM keeps the service's settings and
+`AppEnvironmentExtra` in `HKLM\SYSTEM\CurrentControlSet\Services\commons-public\Parameters`,
+which by default inherits Read for `BUILTIN\Users`. This gateway keeps no secrets
+there, but every deploy path (deploy, `-Rollback`, `-SecureKey`) still gives the key a
+protected DACL, SYSTEM and Administrators Full plus `NT SERVICE\commons-public` Read
+(NSSM runs as that account and must read its own Parameters key to start the app),
+and fails loudly if it is still broadly readable (`scripts/service-acl.ps1`, tested in
+`test/service-acl.test.ts`). The old ACL is saved as SDDL in `D:\backups\commons-public\`
+the first time. `npm.cmd run deploy -- -SecureKey` does only that step (restart, health
+check, auto-restore on failure); `-RestoreKeyAcl <file>` undoes it;
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-key-acl.ps1` is the
+unelevated after-check.
+
 If the restricted SID ever stops the service from starting (`.err.log`, or NSSM in the
 event log), `sc.exe sidtype commons-public unrestricted` and redeploy; that keeps the
 virtual account but loses the write restriction.

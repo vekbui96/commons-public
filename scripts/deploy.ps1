@@ -30,10 +30,24 @@
   npm run deploy                 # verify, build, deploy (installs the service the first time), health check
   npm run deploy -- -Rollback    # put dist.prev back and restart
   npm run deploy -- -Remove      # stop and remove the service (keeps data\, snapshot\, logs\)
+  npm run deploy -- -SecureKey   # only make the Parameters key private (backup ACL first), restart, health check
+  npm run deploy -- -RestoreKeyAcl D:\backups\commons-public\commons-public-params-acl-<time>.sddl   # undo that, restart
+
+  The service's Parameters registry key (NSSM's settings, AppEnvironmentExtra included)
+  inherits Read for BUILTIN\Users by default. Every path here that installs the service
+  or rewrites its settings (deploy, -Rollback, -SecureKey) gives it a protected DACL:
+  SYSTEM and Administrators Full, NT SERVICE\commons-public Read (NSSM runs as that
+  account and reads its own Parameters key to start the app). The old ACL is backed up
+  to -BackupDir the first time, and the script fails loudly if the key is still broadly
+  readable (scripts/service-acl.ps1). scripts/check-key-acl.ps1 is the unelevated
+  after-check.
 #>
 param(
   [switch]$Rollback,
   [switch]$Remove,
+  [switch]$SecureKey,
+  [string]$RestoreKeyAcl,
+  [string]$BackupDir = 'D:\backups\commons-public',
   [switch]$SkipVerify,
   [switch]$AllowDirty,
   [string]$Target = 'D:\services\commons-public'
@@ -51,6 +65,8 @@ $healthUrl = "http://127.0.0.1:$port/health"
 $dataDir = Join-Path $Target 'data'
 $snapshotDir = Join-Path $Target 'snapshot'
 $logDir = Join-Path $Target 'logs'
+
+. (Join-Path $PSScriptRoot 'service-acl.ps1')
 
 function PrevName([string]$f) { $f -replace '\.(json|txt)$', '.prev.$1' }
 function Say([string]$msg) { Write-Host "== $msg" -ForegroundColor Cyan }
@@ -140,6 +156,17 @@ function Install-Service {
   Exec 'sc.exe config obj' { sc.exe config $service obj= $account | Out-Null }
   Exec 'sc.exe sidtype' { sc.exe sidtype $service restricted | Out-Null }
   Set-Permissions
+  Protect-Key | Out-Null
+}
+
+function Protect-Key {
+  # Idempotent: SYSTEM + Administrators Full, the service account Read (NSSM reads its own
+  # Parameters key as NT SERVICE\commons-public). The service SID exists once the service does.
+  try { $b = Protect-ServiceParamsKey -Service $service -Readers @(Resolve-AccountSid $account) -BackupDir $BackupDir }
+  catch { Fail "Parameters key: $($_.Exception.Message)" }
+  if ($b) { Say "Parameters key made private; old ACL saved to $b (undo: -RestoreKeyAcl `"$b`")" }
+  else { Say "Parameters key is private (SYSTEM, Administrators, $account read)" }
+  return $b
 }
 
 function Restart-Gateway([string]$label) {
@@ -164,6 +191,7 @@ function Invoke-Rollback {
     if (Test-Path $p) { Copy-Item $p (Join-Path $Target $f) -Force }
   }
   Sync-Dependencies
+  Protect-Key | Out-Null
   if (-not (Restart-Gateway 'rollback')) { Fail "rolled back, but $healthUrl is still not healthy; see $logDir\commons-public.err.log" }
   Say 'rolled back (the failed build is in dist.bad)'
 }
@@ -175,8 +203,33 @@ function Invoke-Remove {
   Say "removed service $service (kept $dataDir, $snapshotDir, $logDir). Remove Funnel :10000 separately (README)."
 }
 
+function Invoke-SecureKey {
+  if (-not (Get-Service $service -ErrorAction SilentlyContinue)) { Fail "service $service is not installed; deploy first" }
+  $b = Protect-Key
+  Stop-Gateway
+  # A healthy restart proves the service account can still read its Parameters key.
+  if (Restart-Gateway 'private Parameters key') { return }
+  if ($b) {
+    Write-Host 'health did not come up; restoring the old key ACL' -ForegroundColor Yellow
+    Restore-ServiceParamsKey $service $b
+    Stop-Gateway
+    Restart-Gateway 'key ACL restored' | Out-Null
+  }
+  Fail "$healthUrl is not healthy after the restart; see $logDir\commons-public.err.log"
+}
+
+function Invoke-RestoreKeyAcl([string]$file) {
+  if (-not (Test-Path -LiteralPath $file)) { Fail "no such backup: $file" }
+  Restore-ServiceParamsKey $service $file
+  Write-Host "WARNING: the Parameters key has the ACL from $file again; if that is the old inherited one, any local account can read it" -ForegroundColor Yellow
+  Stop-Gateway
+  if (-not (Restart-Gateway 'key ACL restored')) { Fail "$healthUrl is not healthy after the restart; see $logDir\commons-public.err.log" }
+}
+
 if ($Rollback) { Invoke-Rollback; exit 0 }
 if ($Remove) { Invoke-Remove; exit 0 }
+if ($SecureKey) { Invoke-SecureKey; exit 0 }
+if ($RestoreKeyAcl) { Invoke-RestoreKeyAcl $RestoreKeyAcl; exit 0 }
 
 # ---------------------------------------------------------------- build
 Set-Location $repo
