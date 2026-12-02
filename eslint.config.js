@@ -5,7 +5,7 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["dist", "coverage", "node_modules", "data", ".claude/worktrees"],
+    ignores: ["dist", "coverage", "node_modules", "data", "vendor", ".claude/worktrees"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

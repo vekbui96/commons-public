@@ -1,0 +1,16 @@
+{
+  "name": "@homelab/node-kit",
+  "version": "0.1.0",
+  "tree": "aaa17858fa46c7577dafe7757c9efa573303abd602e11404af4ad62e342f575f",
+  "commit": "4b83d4154f5cb988a41ee4c03e072d795ca862b2",
+  "note": "Vendored by scripts/sync-node-kit.mjs from vekbui96/homelab. Do not edit; CI checks it.",
+  "files": {
+    "health.ts": "94d38b39d6601bd8301a77ce4dfcbee15d6d4ba8b172d0ac692c3a5712bad398",
+    "http.ts": "76ddca8c60307341bace5317f9a7946f4313b1ea382ae9371f70c88590a309c8",
+    "index.ts": "778ecae4813ae543a9476686820e51bbede1fa105004c14aaf2c6fed97bcb349",
+    "jobs.ts": "402b967033a148ce66b41391c8415b7db625eefb412ad5b2b67b2aa1c7ec7c95",
+    "log.ts": "35f829267480c21c4da92d61def5eb3549b258ce95d96ca67e043688e077ef60",
+    "owner.ts": "f904f78942ffa2c7e6c797f942ba77d45717414173f549c79e63c098173e07f8",
+    "tailscale.ts": "be32ae06de933461e38300870428c871c2d2078e0936a08c5adf0bc9148e6eb2"
+  }
+}

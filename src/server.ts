@@ -5,6 +5,13 @@ import { keyMatches, type Snapshot } from "./snapshot";
 import type { RunCode, Store } from "./store";
 import { ExpiringMap, Limits, MINUTE } from "./limits";
 import { isIdempotencyKey, isTagId, isTagKey, type PublicTag } from "./validate";
+import { createLogger, getRequestId, healthHandler, requestId } from "../vendor/node-kit/index.ts";
+
+/** The service name in logs and /health. */
+export const APP_NAME = "commons-public";
+/** `<package version>+<commit>` from scripts/build.mjs; "dev" under tsx. */
+declare const __GATEWAY_VERSION__: string | undefined;
+export const VERSION: string = typeof __GATEWAY_VERSION__ === "string" ? __GATEWAY_VERSION__ : "dev";
 
 /** The only browser origin that gets CORS headers (contract: "Public gateway"). */
 export const ALLOWED_ORIGIN = "https://vekbui96.github.io";
@@ -18,6 +25,7 @@ export interface GatewayDeps {
   store: Store;
   limits?: Limits;
   now?: () => number;
+  /** Where each JSON log line goes (default stdout). Lines never hold keys, raw IPs or tag ids. */
   log?: (line: string) => void;
 }
 
@@ -70,8 +78,11 @@ export function createGateway({
   store,
   limits = new Limits(),
   now = Date.now,
-  log = (line) => console.log(line),
+  log = (line) =>
+    void process.stdout.write(`${line}
+`),
 }: GatewayDeps): express.Express {
+  const logger = createLogger({ app: APP_NAME, write: log, now: () => new Date(now()) });
   const app = express();
   app.disable("x-powered-by");
   app.disable("etag");
@@ -91,7 +102,14 @@ export function createGateway({
   ) => {
     res.status(status).json(body);
     const at = new Date(now()).toISOString();
-    log(`${at} ${req.method} ${opts.route} ${status} ${opts.code}`);
+    // One JSON line per answer: the route template and outcome code, never the tag id, key or IP.
+    logger.info("request", {
+      requestId: getRequestId(req),
+      method: req.method,
+      route: opts.route,
+      status,
+      code: opts.code,
+    });
     if (opts.audit === false) return;
     const id = req.params?.id;
     try {
@@ -111,6 +129,9 @@ export function createGateway({
       // The answer is already sent; a failed audit write must not crash the gateway.
     }
   };
+
+  // X-Request-Id: a well-formed one is kept, otherwise generated; echoed on every answer.
+  app.use(requestId());
 
   // Headers on every answer.
   app.use((_req, res, next) => {
@@ -168,9 +189,25 @@ export function createGateway({
     next();
   });
 
-  const health: RequestHandler = (_req, res) => {
-    res.json({ ok: true, service: "commons-public", snapshot: snapshot.status() });
-  };
+  // The standard health shape plus the older fields (service, snapshot). The database is critical; a
+  // missing or invalid snapshot only means no public tags, so it is reported but stays 200.
+  const health: RequestHandler = healthHandler(
+    {
+      app: APP_NAME,
+      version: VERSION,
+      checks: {
+        db: () => void store.db.prepare("SELECT 1").get(),
+        snapshot: {
+          critical: false,
+          run: () => {
+            const s = snapshot.status();
+            return s === "ok" ? true : { ok: false, detail: s };
+          },
+        },
+      },
+    },
+    () => ({ service: APP_NAME, snapshot: snapshot.status() }),
+  );
   app.get("/health", health);
   app.get(`${PREFIX}/health`, health);
 

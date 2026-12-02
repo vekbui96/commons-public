@@ -15,11 +15,11 @@ identical in `commons-api`, `commons-public`, `commons` and `nfc-controls`.
 Base: `https://server-pc.tail0e4194.ts.net:10000/public/v1` (Funnel :10000 →
 `127.0.0.1:8792`).
 
-| Request                                                                                                                | Answer                                                                              |
-| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `GET /health` (also `/public/v1/health`)                                                                               | `{ ok: true, service: "commons-public", snapshot: "ok" \| "missing" \| "invalid" }` |
-| `GET /public/v1/nfc/t/:id` + `X-Tag-Key`                                                                               | `{ ok, tag: { id, name, action } }` (public projection only)                        |
-| `POST /public/v1/nfc/t/:id/run` + `X-Tag-Key`, `Content-Type: application/json`, optional `Idempotency-Key`, body `{}` | `{ ok, run: { at, ok, message }, replayed? }`                                       |
+| Request                                                                                                                | Answer                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health` (also `/public/v1/health`)                                                                               | `{ ok, app, version, service: "commons-public", snapshot, checks: { db, snapshot } }` (standard shape; 503 only when the db fails) |
+| `GET /public/v1/nfc/t/:id` + `X-Tag-Key`                                                                               | `{ ok, tag: { id, name, action } }` (public projection only)                                                                       |
+| `POST /public/v1/nfc/t/:id/run` + `X-Tag-Key`, `Content-Type: application/json`, optional `Idempotency-Key`, body `{}` | `{ ok, run: { at, ok, message }, replayed? }`                                                                                      |
 
 Every failure on a tag route is `404 { ok: false, error: "tag_unavailable" }`. Rate
 limits answer `429 rate_limited` / `503 busy` with `retryAfter`.
@@ -85,6 +85,20 @@ test/           gateway tests through a real listener
 | per tag + IP, `log` counts        | 1 / 60 s                                    | "Logged", code `deduped` |
 | per tag, `log` counts per UTC day | 500                                         | "Logged", code `capped`  |
 | whole gateway                     | 300 / minute (or more than 10k IPs tracked) | `503 busy`, not audited  |
+
+## Shared kit, logs and request IDs
+
+`vendor/node-kit/` is a pinned copy of `@homelab/node-kit` (private `vekbui96/homelab`,
+standards in its `docs/standards.md`); the pin is `nodeKit` in `package.json`. Never edit
+it: `node scripts/sync-node-kit.mjs` re-copies the pinned version from `D:\projects\homelab`
+(`--pin <version>` moves it), and `test/node-kit-vendor.test.ts` fails on any drift.
+
+- Logs: one JSON line per answer on stdout,
+  `{ ts, level, app: "commons-public", msg: "request", requestId, method, route, status, code }`:
+  the route template, never the tag id, key or IP.
+- `X-Request-Id`: a well-formed one (8-128 chars of `A-Z a-z 0-9 . _ : -`) is kept,
+  otherwise generated; echoed on every answer.
+- `/health` reports `version` (`<package version>+<commit>`, baked in by `npm run build`).
 
 ## Local development
 

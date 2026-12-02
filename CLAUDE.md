@@ -25,6 +25,9 @@ commons and nfc-controls. Details: `README.md`.
 - Storage is the built-in `node:sqlite`; **no native modules**. Migrations in
   `src/store.ts` are append-only, and `meta` / `public_runs` are part of the contract.
 - **Contract changes go in every repo that has the file**, in the same change.
+- `vendor/node-kit/` is the shared kit (private `vekbui96/homelab`): **never edit it**;
+  sync with `node scripts/sync-node-kit.mjs` (a test fails on drift). Logs are JSON lines
+  with the route template and code, never a tag id, key or IP.
 
 ## Commands
 

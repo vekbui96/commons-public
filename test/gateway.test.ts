@@ -10,7 +10,14 @@ describe("routes", () => {
     for (const p of ["/health", "/public/v1/health"]) {
       const r = await g.call("GET", p);
       expect(r.status).toBe(200);
-      expect(r.json).toEqual({ ok: true, service: "commons-public", snapshot: "ok" });
+      expect(r.json).toEqual({
+        ok: true,
+        app: "commons-public",
+        version: "dev",
+        service: "commons-public",
+        snapshot: "ok",
+        checks: { db: { ok: true }, snapshot: { ok: true } },
+      });
       expect(r.headers.get("cache-control")).toBe("no-store");
       expect(r.headers.get("x-powered-by")).toBeNull();
       expect(r.headers.get("x-content-type-options")).toBe("nosniff");
@@ -342,7 +349,13 @@ describe("snapshot", () => {
     const { rmSync, writeFileSync } = await import("node:fs");
     rmSync(g.snapshotPath);
     g.clock.t += 1500;
-    expect((await g.call("GET", "/health")).json.snapshot).toBe("missing");
+    const missing = await g.call("GET", "/health");
+    expect(missing.status).toBe(200);
+    expect(missing.json).toMatchObject({
+      ok: true,
+      snapshot: "missing",
+      checks: { snapshot: { ok: false, detail: "missing" } },
+    });
     expect((await g.read("focus")).json).toEqual(UNAVAILABLE);
     writeFileSync(g.snapshotPath, "{oops");
     g.clock.t += 1500;
@@ -376,6 +389,35 @@ describe("audit and logs", () => {
     expect(rows[0]!.ip_hash).toBe(rows[1]!.ip_hash);
     const dump = JSON.stringify(rows) + g.logs.join("\n");
     for (const secret of ["192.0.2.55", KEY, OTHER_KEY]) expect(dump).not.toContain(secret);
+  });
+
+  it("logs one JSON line per answer: route template, status, code and request id only", async () => {
+    const g = await start();
+    const res = await fetch(`${g.base}/public/v1/nfc/t/focus`, {
+      headers: { "X-Tag-Key": KEY, "X-Request-Id": "tap-request-0001", "X-Forwarded-For": "192.0.2.77" },
+    });
+    expect(res.headers.get("x-request-id")).toBe("tap-request-0001");
+    const bad = await fetch(`${g.base}/public/v1/nfc/t/focus`, { headers: { "X-Request-Id": "no" } });
+    expect(bad.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    const lines = g.logs.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines[0]).toEqual({
+      ts: "2026-11-27T12:00:00.000Z",
+      level: "info",
+      app: "commons-public",
+      msg: "request",
+      requestId: "tap-request-0001",
+      method: "GET",
+      route: "/public/v1/nfc/t/:id",
+      status: 200,
+      code: "read",
+    });
+    expect(lines[1]).toMatchObject({
+      status: 404,
+      code: "bad_key",
+      requestId: bad.headers.get("x-request-id"),
+    });
+    const dump = g.logs.join("\n");
+    for (const secret of ["focus", KEY, "192.0.2.77"]) expect(dump).not.toContain(secret);
   });
 });
 

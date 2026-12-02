@@ -201,12 +201,19 @@ Base `https://server-pc.tail0e4194.ts.net:10000/public/v1` (Funnel :10000 →
 `127.0.0.1:8792`). Only these routes exist; anything else is
 `404 { "ok": false, "error": "not_found" }`.
 
-| Request                                                                                                              | Success                                                                                 |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `GET /health` (also `/health` at the root)                                                                           | `200 { ok: true, service: "commons-public", snapshot: "ok" \| "missing" \| "invalid" }` |
-| `GET /nfc/t/:id` + header `X-Tag-Key`                                                                                | `200 { ok: true, tag: { id, name, action: PublicAction } }`                             |
-| `POST /nfc/t/:id/run` + headers `X-Tag-Key`, `Content-Type: application/json`, optional `Idempotency-Key`; body `{}` | `200 { ok: true, run: { at, ok: true, message }, replayed?: true }`                     |
+| Request                                                                                                              | Success                                                                               |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /health` (also `/health` at the root)                                                                           | `200 { ok: true, app, version, service: "commons-public", snapshot, checks }` (below) |
+| `GET /nfc/t/:id` + header `X-Tag-Key`                                                                                | `200 { ok: true, tag: { id, name, action: PublicAction } }`                           |
+| `POST /nfc/t/:id/run` + headers `X-Tag-Key`, `Content-Type: application/json`, optional `Idempotency-Key`; body `{}` | `200 { ok: true, run: { at, ok: true, message }, replayed?: true }`                   |
 
+- Health: `snapshot` is `"ok" | "missing" | "invalid"`. It also has the homelab standard
+  fields: `app: "commons-public"`, `version` (`<package version>+<commit>`), `checks:
+{ db: { ok }, snapshot: { ok, detail? } }`. `db` is critical (`503`, `ok: false` when
+  `public.db` does not answer); `snapshot` is not (a missing or invalid snapshot means no
+  public tags, still `200`). Readers ignore fields they don't know.
+- Every answer carries `X-Request-Id` (a well-formed one sent by the client, 8-128 chars
+  of `A-Z a-z 0-9 . _ : -`, is kept; otherwise one is generated). Never needed for access.
 - `PublicAction` is `{ type, params }` with the public projection above, nothing else:
   no notes, counts, history, key, key hash or revision.
 - Run `message`: `open_url` → `"Opened"`, `note` → `"Shown"`, `log` → `"Logged"`

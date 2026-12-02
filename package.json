@@ -37,5 +37,9 @@
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.13.0",
     "vitest": "^3.2.4"
+  },
+  "nodeKit": {
+    "version": "0.1.0",
+    "tree": "aaa17858fa46c7577dafe7757c9efa573303abd602e11404af4ad62e342f575f"
   }
 }

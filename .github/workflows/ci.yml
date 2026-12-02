@@ -22,6 +22,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Vendored node-kit matches its pin (no homelab access needed)
+        run: node scripts/sync-node-kit.mjs --check
       - name: Verify (format, typecheck, lint, test)
         run: npm run verify
       - name: Build (plain JS in dist/)
