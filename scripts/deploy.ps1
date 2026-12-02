@@ -39,8 +39,10 @@
   SYSTEM and Administrators Full, NT SERVICE\commons-public Read (NSSM runs as that
   account and reads its own Parameters key to start the app). The old ACL is backed up
   to -BackupDir the first time, and the script fails loudly if the key is still broadly
-  readable (scripts/service-acl.ps1). scripts/check-key-acl.ps1 is the unelevated
-  after-check.
+  readable or a non-admin token can open it. scripts/check-key-acl.ps1 is the unelevated
+  after-check. That logic, the env editor (registry, never an nssm command line; no
+  empty values; names only) and the health probe come from the shared ServiceOps module
+  (vendor/ps-service-ops, loaded by scripts/service-acl.ps1).
 #>
 param(
   [switch]$Rollback,
@@ -76,18 +78,12 @@ function Exec([string]$what, [scriptblock]$cmd) {
   if ($LASTEXITCODE -ne 0) { Fail "$what (exit $LASTEXITCODE)" }
 }
 
-$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-  [Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) { Fail 'run this from an elevated shell (NSSM, sc.exe and icacls need it)' }
+if (-not (Test-IsElevated)) { Fail 'run this from an elevated shell (NSSM, sc.exe and icacls need it)' }
 
-function Wait-Healthy([int]$seconds = 25) {
-  for ($i = 0; $i -lt $seconds; $i++) {
-    try {
-      $r = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3
-      if ($r.ok -eq $true -and $r.service -eq 'commons-public') { return $r }
-    } catch { }
-    Start-Sleep -Seconds 1
-  }
+function Wait-Healthy([int]$seconds = 40) {
+  # ok: true and service: commons-public, 3 answers in a row from the same listener PID; the parsed body.
+  $h = Wait-HttpHealthy -Url $healthUrl -Test { param($text) Test-HealthOkBody $text 'commons-public' } -TimeoutSec $seconds -IntervalSec 1 -StableChecks 3 -Port $port
+  if ($h) { return (ConvertFrom-HealthBody $h.Body) }
   return $null
 }
 
@@ -150,8 +146,9 @@ function Install-Service {
     "GATEWAY_DB_PATH=$(Join-Path $dataDir 'public.db')"
   )
   # No secrets here, ever: the gateway holds none. The whole set is managed by this script.
-  Exec 'nssm set AppEnvironmentExtra' { & $nssm set $service AppEnvironmentExtra @envVars | Out-Null }
-  Say "service env: $((($envVars | ForEach-Object { ($_ -split '=', 2)[0] }) -join ', '))"
+  # Registry, not nssm set (prints names only).
+  try { Set-NssmServiceEnv -Service $service -List $envVars }
+  catch { Fail "AppEnvironmentExtra: $($_.Exception.Message)" }
   # Virtual account (no password) + restricted SID: a write-restricted token.
   Exec 'sc.exe config obj' { sc.exe config $service obj= $account | Out-Null }
   Exec 'sc.exe sidtype' { sc.exe sidtype $service restricted | Out-Null }
@@ -162,6 +159,7 @@ function Install-Service {
 function Protect-Key {
   # Idempotent: SYSTEM + Administrators Full, the service account Read (NSSM reads its own
   # Parameters key as NT SERVICE\commons-public). The service SID exists once the service does.
+  # Backup, restrict, re-read, non-admin probe; restores the old ACL itself if the probe fails.
   try { $b = Protect-ServiceParamsKey -Service $service -Readers @(Resolve-AccountSid $account) -BackupDir $BackupDir }
   catch { Fail "Parameters key: $($_.Exception.Message)" }
   if ($b) { Say "Parameters key made private; old ACL saved to $b (undo: -RestoreKeyAcl `"$b`")" }
@@ -206,16 +204,12 @@ function Invoke-Remove {
 function Invoke-SecureKey {
   if (-not (Get-Service $service -ErrorAction SilentlyContinue)) { Fail "service $service is not installed; deploy first" }
   $b = Protect-Key
-  Stop-Gateway
+  $rollback = $null
+  if ($b) { $rollback = { Write-Host 'restoring the old key ACL' -ForegroundColor Yellow; Restore-ServiceParamsKey $service $b } }
   # A healthy restart proves the service account can still read its Parameters key.
-  if (Restart-Gateway 'private Parameters key') { return }
-  if ($b) {
-    Write-Host 'health did not come up; restoring the old key ACL' -ForegroundColor Yellow
-    Restore-ServiceParamsKey $service $b
-    Stop-Gateway
-    Restart-Gateway 'key ACL restored' | Out-Null
-  }
-  Fail "$healthUrl is not healthy after the restart; see $logDir\commons-public.err.log"
+  $r = Invoke-RestartVerifyRollback -Label 'private Parameters key' -Restart { Stop-Gateway; Say "starting $service (private Parameters key)"; & $nssm start $service | Out-Null } -Verify { $h = Wait-Healthy; if ($h) { Say "healthy: snapshot $($h.snapshot)" }; [bool]$h } -Rollback $rollback
+  if ($r.Ok) { return }
+  Fail "$healthUrl is not healthy after the restart$(if ($r.RolledBack) { "; old ACL restored from $b" }); see $logDir\commons-public.err.log"
 }
 
 function Invoke-RestoreKeyAcl([string]$file) {

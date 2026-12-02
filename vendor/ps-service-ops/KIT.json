@@ -1,0 +1,11 @@
+{
+  "name": "ps-service-ops",
+  "version": "0.1.0",
+  "tree": "b5cc6b9b6364cc8906a5974e9adcc85a2323f226b2f5cf2da58f7868cf704bd9",
+  "commit": "c5a5ff82c3898797055d3a4b3c51f78dad750373",
+  "note": "Vendored by scripts/sync-ps-service-ops.ps1 from vekbui96/homelab. Do not edit; CI checks it.",
+  "files": {
+    "ServiceOps.psd1": "b4eb58dd36e86ed58212f9974001affe35ebb68652fd3a097768a2d8602d0236",
+    "ServiceOps.psm1": "ba19d6647eee83a00305db210c9d857fc0f969d5e275b04b87eecb5c9524c525"
+  }
+}

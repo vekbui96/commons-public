@@ -157,8 +157,9 @@ which by default inherits Read for `BUILTIN\Users`. This gateway keeps no secret
 there, but every deploy path (deploy, `-Rollback`, `-SecureKey`) still gives the key a
 protected DACL, SYSTEM and Administrators Full plus `NT SERVICE\commons-public` Read
 (NSSM runs as that account and must read its own Parameters key to start the app),
-and fails loudly if it is still broadly readable (`scripts/service-acl.ps1`, tested in
-`test/service-acl.test.ts`). The old ACL is saved as SDDL in `D:\backups\commons-public\`
+and fails loudly if it is still broadly readable (the shared ServiceOps module from `vekbui96/homelab`,
+vendored in `vendor/ps-service-ops/`, pinned in `scripts/ps-service-ops.pin.json`, loaded by
+`scripts/service-acl.ps1`; tested in `test/service-acl.test.ts` and `test/ps-service-ops.test.ts`). The old ACL is saved as SDDL in `D:\backups\commons-public\`
 the first time. `npm.cmd run deploy -- -SecureKey` does only that step (restart, health
 check, auto-restore on failure); `-RestoreKeyAcl <file>` undoes it;
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-key-acl.ps1` is the
