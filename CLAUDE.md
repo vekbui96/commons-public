@@ -45,7 +45,9 @@ commons and nfc-controls. Details: `README.md`.
 - **docker-host VM cutover (Ve approved 2026-12-02):** one elevated script,
   `D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-commons-public.ps1`
   (dry run / `-Apply` / `-Rollback`), moves the gateway into the VM (`192.168.250.10:8792`,
-  `GATEWAY_TRUSTED_PROXIES=192.168.250.1`), switches Funnel :10000 there, disables (not deletes)
+  `GATEWAY_TRUSTED_PROXIES=192.168.250.1`), forwards `127.0.0.1:8792` there with a
+  `netsh interface portproxy` (Funnel :10000 keeps its `127.0.0.1:8792` target: tailscaled can't
+  dial the VM's internal switch directly), disables (not deletes)
   the NSSM service and installs the hand-off sync task `\Commons\commons-public-vm-sync`
   (`deploy/vm-sync.ps1`). Until Ve has run it, the NSSM service is production. Details:
   `deploy/RUNBOOK.md`, "docker-host VM".

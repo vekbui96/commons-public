@@ -13,7 +13,8 @@ services:
   app:
     ports:
       # The VM's internal address only (Hyper-V internal switch; ufw + DOCKER-USER admit 8792 from
-      # 192.168.250.1 alone). Funnel :10000 -> http://192.168.250.10:8792.
+      # 192.168.250.1 alone). Funnel :10000 -> http://127.0.0.1:8792 -> netsh portproxy on the host ->
+      # here (tailscaled can't dial the internal switch itself; RUNBOOK.md, decision 3).
       - "${COMMONS_PUBLIC_BIND:-192.168.250.10}:8792:8792"
     volumes:
       # Hand-off copy of public.db for commons-api on Windows: `docker exec ... node dist/export.js

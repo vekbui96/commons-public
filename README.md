@@ -149,10 +149,12 @@ it through compose (`deploy/ci-smoke.sh`) and on `main` pushes
 
 Ve approved moving the gateway into the docker-host VM (2026-12-02) while commons-api stays on
 Windows. One elevated script does it, dry run by default:
-`D:projectsplans6-12-02-server-architecturephase3cutover-commons-public.ps1 [-Apply | -Rollback]`.
-After it: the container publishes `192.168.250.10:8792` (VM-internal switch only), Funnel
-:10000 targets it, the NSSM service is stopped and **Disabled** (kept 2 weeks for `-Rollback`), and
-the task `Commonscommons-public-vm-sync` (`deploy/vm-sync.ps1`) carries the snapshot into the VM
+`D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-commons-public.ps1 [-Apply | -Rollback]`.
+After it: the container publishes `192.168.250.10:8792` (VM-internal switch only), Funnel :10000
+still targets `127.0.0.1:8792`, where a `netsh interface portproxy` now forwards to the VM (Funnel
+can't dial the internal switch itself; RUNBOOK decision 3), the NSSM service is stopped and
+**Disabled** (kept 2 weeks for `-Rollback`), and the task `\Commons\commons-public-vm-sync`
+(`deploy/vm-sync.ps1`) carries the snapshot into the VM
 on change (~1-3 s) and a consistent `public.db` copy back every minute. Design, status file,
 failure modes: `deploy/RUNBOOK.md`, "docker-host VM". Until Ve runs `-Apply`, the NSSM service
 above is production.
@@ -196,10 +198,10 @@ If the restricted SID ever stops the service from starting (`.err.log`, or NSSM 
 event log), `sc.exe sidtype commons-public unrestricted` and redeploy; that keeps the
 virtual account but loses the write restriction.
 
-### Funnel (applied by the main session or the cutover script, not by this repo's deploy)
+### Funnel (applied by the main session, not by this repo)
 
-After the VM cutover the target is `http://192.168.250.10:8792` instead (the script switches it and
-back; `-Rollback` restores the line below).
+The target stays `http://127.0.0.1:8792` after the VM cutover too: there a portproxy, not the NSSM
+service, listens on it and forwards to `192.168.250.10:8792`.
 
 ```powershell
 & 'C:\Program Files\Tailscale\tailscale.exe' funnel --bg --https=10000 http://127.0.0.1:8792

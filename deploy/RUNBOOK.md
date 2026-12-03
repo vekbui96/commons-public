@@ -199,7 +199,7 @@ Node flags are baked into the image's entrypoint, the same as the service's `App
   checkout `npm run deploy` built in.
 - SIGTERM closes the server and the database (exit 0 within 3 s); NSSM sends Ctrl-C then kills.
 
-## docker-host VM: the cutover Ve approved (Funnel to a VM port, commons-api on Windows)
+## docker-host VM: the cutover Ve approved (VM port behind a loopback portproxy, commons-api on Windows)
 
 One elevated script, dry run by default, `-Apply`, `-Rollback` (`-Rollback -DryRun` to preview):
 
@@ -221,7 +221,7 @@ so no run is lost); do it at a quiet time.
 | Stack           | `/srv/stacks/commons-public/`: `compose.yaml` + `compose.vm.yaml` (this repo, at that sha) + `stack.env` (TAG and the bind paths). `sudo docker compose -p commons-public --env-file /srv/stacks/commons-public/stack.env -f /srv/stacks/commons-public/compose.yaml -f /srv/stacks/commons-public/compose.vm.yaml ps`                           |
 | Config          | `/srv/secrets/commons-public.env` (root, 600): `GATEWAY_TRUSTED_PROXIES=192.168.250.1`                                                                                                                                                                                                                                                           |
 | Port            | `192.168.250.10:8792` only (the VM's internal-switch address). 8792 is in `/etc/homelab/ports`: ufw and DOCKER-USER admit it from `192.168.250.1` alone                                                                                                                                                                                          |
-| Route           | Funnel :10000 → `http://192.168.250.10:8792` (only that handler changed)                                                                                                                                                                                                                                                                         |
+| Route           | Funnel :10000 → `http://127.0.0.1:8792` (unchanged) → `netsh interface portproxy` v4tov4 `127.0.0.1:8792` → `192.168.250.10:8792` (IP Helper service `iphlpsvc`, kept in the registry, survives reboots). `netsh interface portproxy show v4tov4` lists it                                                                                       |
 | Data            | bind dirs instead of the named volumes: `/srv/data/commons-public/data` (10001, 700: `public.db`), `snapshot` (ve, 755: `public-tags.json`, mounted read-only), `export` (10001, 755: the hand-off copy)                                                                                                                                         |
 | Sync            | task `\Commons\commons-public-vm-sync` (VeBui, S4U, at startup + every minute as a watchdog, restart on failure; a mutex keeps one copy) running `D:\services\commons-public\vm-sync\vm-sync.ps1` (this repo's `deploy/vm-sync.ps1`). Status `D:\services\commons-public\vm-sync\status.json`, log `D:\services\commons-public\logs\vm-sync.log` |
 | Windows service | `commons-public` stopped, start type **Disabled**, not deleted, files kept (2-week rollback)                                                                                                                                                                                                                                                     |
@@ -259,21 +259,37 @@ node dist/export.js /export/public.db` (`src/handoff.ts`): `VACUUM INTO` from a 
    while the Windows service `commons-public` is running (it owns the file then, e.g. after a
    rollback). The hub's offsite backup keeps snapshotting the Windows `public.db`, now this copy,
    at most a minute old (open question 4 below).
-3. **Route: Funnel :10000 → `http://192.168.250.10:8792`.** `compose.vm.yaml` publishes on the VM's
-   internal address only. Docker's DNAT keeps the source address, so the gateway's TCP peer is the
-   Windows host (`192.168.250.1`, where tailscaled proxies from): `GATEWAY_TRUSTED_PROXIES=192.168.250.1`
-   (not `loopback`: nothing in the container proxies). tailscaled appends the real client address to
-   `X-Forwarded-For` and the gateway keys on the last entry. The script proves it: 12 unknown-tag
-   requests forwarded for one TEST-NET address get 429 while another gets 404 (distinct buckets), and
-   a request through Funnel that spoofs the locked address in `X-Forwarded-For` still gets 404. It
-   runs the same spoof probe against today's route first, as the baseline.
+3. **Route: Funnel stays on `http://127.0.0.1:8792`; a loopback portproxy carries it to the VM.**
+   The first run (2026-12-02, Funnel :10000 → `http://192.168.250.10:8792`) got **HTTP 502** through
+   Funnel although the host reached the container. Cause: tailscaled on Windows binds its outbound
+   sockets for non-loopback targets to the default-route NIC (`IP_UNICAST_IF`), so its dial to the
+   internal switch left through Ethernet and never arrived. Reproduced read-only: a TCP connect from
+   the host to `192.168.250.10:3001` works, the same connect bound to the default-route NIC
+   (Ethernet, ifIndex 19) times out, bound to `vEthernet (docker-nat)` it works. Loopback targets are
+   not bound, so the script adds `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1
+listenport=8792 connectaddress=192.168.250.10 connectport=8792` once the Windows service has
+   stopped. iphlpsvc dials with normal routing, and the serve/Funnel config is not touched at all.
+   `compose.vm.yaml` publishes on the VM's internal address only. The portproxy's connection
+   leaves the host from `192.168.250.1` and Docker's DNAT keeps that source, so the gateway's TCP peer
+   is `192.168.250.1`: `GATEWAY_TRUSTED_PROXIES=192.168.250.1` (not `loopback`: nothing in the
+   container proxies). The portproxy is plain TCP, so tailscaled's `X-Forwarded-For` (real client
+   address appended last) passes through unchanged and the gateway keys on its last entry. As
+   before, any local process on the host could forge that header by connecting to 127.0.0.1:8792;
+   that was already true with `loopback` trusted. The script proves it: through the portproxy, 12
+   unknown-tag requests forwarded for one TEST-NET address get 429 while another gets 404 (distinct
+   buckets), and a request through Funnel that spoofs the locked address still gets 404 (the same
+   spoof probe runs against today's route first, as the baseline). The portproxy and the Windows
+   service both want `127.0.0.1:8792`: the script stops the service before adding it, and removes
+   it (and waits for the port to be free) before starting the service on any rollback. The service is
+   Disabled, so it can't take the port at boot.
 
 ### Watching it
 
 - Hub (`D:\hub\registry\health.yaml`, once `state.json` says `commonsPublic = vm`):
   `http:commons-public-local` checks `http://192.168.250.10:8792/health`, `vm:commons-public-app-1`
   the container, `vm:commons-public-sync` that `status.json` is ok and under 5 minutes old, and
-  `svc:commons-public` reports the Disabled service as info. `http:commons-public-funnel` is unchanged.
+  `svc:commons-public` reports the Disabled service as info. `http:commons-public-funnel` is unchanged
+  and covers the portproxy (Funnel → 127.0.0.1:8792 → VM).
 - By hand: `Get-Content D:\services\commons-public\vm-sync\status.json`;
   `ssh docker-host docker logs --tail 50 commons-public-app-1`;
   `Get-ScheduledTask -TaskPath \Commons\ -TaskName commons-public-vm-sync | Get-ScheduledTaskInfo`.
@@ -282,25 +298,30 @@ node dist/export.js /export/public.db` (`src/handoff.ts`): `VACUUM INTO` from a 
 
 ### What breaks and what happens
 
-| Failure                          | Effect                                                                                                                                                               | What to do                                                                                          |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Sync task dead                   | snapshot changes stop reaching the gateway (a disabled tag keeps working), runs stop showing up in private Commons; the watchdog trigger restarts it within a minute | hub `vm:commons-public-sync` alerts after 5 min; look at the log                                    |
-| VM down                          | public taps fail (Funnel answers 502); runs are safe in the VM                                                                                                       | `Start-VM docker-host`; `-Rollback` if it stays down                                                |
-| Container down                   | the same                                                                                                                                                             | `docker logs`; `sudo docker compose ... up -d` with the stack command above                         |
-| Copy refused (run ids went back) | the Windows copy stays as it was; `status.json` says why                                                                                                             | find out why the VM's `public.db` is older (a restore?), then move `status.json` aside to accept it |
+| Failure                          | Effect                                                                                                                                                               | What to do                                                                                                    |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Sync task dead                   | snapshot changes stop reaching the gateway (a disabled tag keeps working), runs stop showing up in private Commons; the watchdog trigger restarts it within a minute | hub `vm:commons-public-sync` alerts after 5 min; look at the log                                              |
+| VM down                          | public taps fail (Funnel answers 502); runs are safe in the VM                                                                                                       | `Start-VM docker-host`; `-Rollback` if it stays down                                                          |
+| Portproxy gone or iphlpsvc down  | Funnel answers 502; the container is fine (`http:commons-public-local` ok, `http:commons-public-funnel` fails)                                                       | `netsh interface portproxy show v4tov4`; `Start-Service iphlpsvc`; re-add the line from decision 3 (elevated) |
+| Container down                   | the same                                                                                                                                                             | `docker logs`; `sudo docker compose ... up -d` with the stack command above                                   |
+| Copy refused (run ids went back) | the Windows copy stays as it was; `status.json` says why                                                                                                             | find out why the VM's `public.db` is older (a restore?), then move `status.json` aside to accept it           |
 
 ### Rollback
 
-`cutover-commons-public.ps1 -Rollback` (2-week window): removes the sync task, points Funnel home,
-takes a final consistent export of the VM's `public.db` and copies it over the Windows file (after a
+`cutover-commons-public.ps1 -Rollback` (2-week window): removes the sync task, removes the portproxy
+(and points Funnel :10000 back to 127.0.0.1 if the first attempt had left it on the VM), takes a final
+consistent export of the VM's `public.db` and copies it over the Windows file (after a
 backup), sets the service Automatic and starts it, checks health locally and through Funnel, stops the
 container (stack, bind dirs and image kept) and records `commonsPublic = windows`. If the Windows
-side does not come up, it puts the VM route back. After the 2 weeks: `npm run deploy -- -Remove`
+side does not come up, it puts the portproxy and the sync back. A rerun of `-Apply` after a failed
+or rolled-back attempt removes the old stopped container and moves leftover bind-dir data aside to
+`/srv/data/commons-public/prev-<stamp>/` (the Windows copy is the authoritative one by then). After the 2 weeks: `npm run deploy -- -Remove`
 (elevated) retires the NSSM service; keep `D:\services\commons-public\data` (the sync writes there).
 
 ## Open questions for cutover
 
-1. ~~Route while Funnel :10000 is the front door~~: decided, a VM port (`192.168.250.10:8792`); see
+1. ~~Route while Funnel :10000 is the front door~~: decided, a VM port (`192.168.250.10:8792`)
+   reached through a loopback portproxy (Funnel can't dial the internal switch directly); see
    "docker-host VM". Phase 2 (Caddy) replaces it later.
 2. Caddy's client-IP setup behind cloudflared (`trusted_proxies`, `Cf-Connecting-IP`), and a
    pinned Caddy address on `edge` (homelab edge stack), so `GATEWAY_TRUSTED_PROXIES` names one IP.
