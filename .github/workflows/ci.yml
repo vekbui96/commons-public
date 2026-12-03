@@ -5,10 +5,17 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/vekbui96/commons-public
 
 jobs:
   verify:
@@ -49,3 +56,42 @@ jobs:
         run: |
           curl -fsS https://raw.githubusercontent.com/vekbui96/commons-api/main/docs/nfc-controls-contract.md -o "$RUNNER_TEMP/contract.md"
           diff -u "$RUNNER_TEMP/contract.md" docs/nfc-controls-contract.md
+
+  # The container image (plan 2026-12-02 Phase 3): build, smoke through deploy/compose.yaml, and on
+  # main push ghcr.io/vekbui96/commons-public:<sha> and :latest (private package).
+  # This deploys NOTHING: production is still the NSSM service (CLAUDE.md, "Deploy").
+  image:
+    name: Image build · smoke · push
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build --pull --build-arg BUILD_COMMIT="${{ github.sha }}" -t "$IMAGE:ci" .
+
+      - name: Image size
+        run: |
+          size=$(docker image inspect -f '{{.Size}}' "$IMAGE:ci")
+          echo "Image size: $((size / 1024 / 1024)) MB" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke (deploy/compose.yaml, throwaway config, empty volumes)
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: bash deploy/ci-smoke.sh ci
+
+      - name: Push to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$IMAGE:ci" "$IMAGE:${{ github.sha }}"
+          docker tag "$IMAGE:ci" "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+          echo "Pushed $IMAGE:${{ github.sha }} and :latest" | tee -a "$GITHUB_STEP_SUMMARY"

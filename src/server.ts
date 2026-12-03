@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import { keyMatches, type Snapshot } from "./snapshot";
 import type { RunCode, Store } from "./store";
 import { ExpiringMap, Limits, MINUTE } from "./limits";
+import { isLoopback, type TrustProxy } from "./proxy";
 import { isIdempotencyKey, isTagId, isTagKey, type PublicTag } from "./validate";
 import { createLogger, getRequestId, healthHandler, requestId } from "../vendor/node-kit/index.ts";
 
@@ -27,6 +28,8 @@ export interface GatewayDeps {
   now?: () => number;
   /** Where each JSON log line goes (default stdout). Lines never hold keys, raw IPs or tag ids. */
   log?: (line: string) => void;
+  /** Peers whose X-Forwarded-For is believed (default loopback; GATEWAY_TRUSTED_PROXIES). */
+  trustProxy?: TrustProxy;
 }
 
 type RunAnswer = {
@@ -40,19 +43,17 @@ const RUN_MESSAGE: Record<PublicTag["action"]["type"], string> = {
   log: "Logged",
 };
 
-function isLoopback(addr: string | undefined): boolean {
-  if (!addr) return false;
-  const a = addr.startsWith("::ffff:") ? addr.slice(7) : addr;
-  return a === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a);
-}
-
 /**
- * The client IP: the last X-Forwarded-For entry when the TCP peer is loopback
- * (tailscaled's Funnel proxy appends it), otherwise the peer address.
+ * The client IP: the last X-Forwarded-For entry when the TCP peer is a trusted proxy
+ * (default: loopback, where tailscaled's Funnel proxy appends it), otherwise the peer address.
  */
-export function clientIp(peer: string | undefined, forwardedFor: string | string[] | undefined): string {
+export function clientIp(
+  peer: string | undefined,
+  forwardedFor: string | string[] | undefined,
+  trustProxy: TrustProxy = isLoopback,
+): string {
   const header = Array.isArray(forwardedFor) ? forwardedFor.join(",") : forwardedFor;
-  if (isLoopback(peer) && header) {
+  if (trustProxy(peer) && header) {
     const last = header.split(",").pop()!.trim();
     if (isIP(last)) return last;
   }
@@ -78,6 +79,7 @@ export function createGateway({
   store,
   limits = new Limits(),
   now = Date.now,
+  trustProxy = isLoopback,
   log = (line) =>
     void process.stdout.write(`${line}
 `),
@@ -90,7 +92,8 @@ export function createGateway({
   const hashIp = createIpHasher(now);
   const replays = new ExpiringMap<RunAnswer>(5000);
 
-  const ipOf = (req: Request) => clientIp(req.socket.remoteAddress, req.headers["x-forwarded-for"]);
+  const ipOf = (req: Request) =>
+    clientIp(req.socket.remoteAddress, req.headers["x-forwarded-for"], trustProxy);
 
   /** Answers, logs one line and (unless told not to) writes an audit row. */
   const answer = (

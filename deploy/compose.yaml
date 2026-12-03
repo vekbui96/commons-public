@@ -1,0 +1,86 @@
+# commons-public (the public NFC gateway) as a compose stack: plan 2026-12-02 §6.2.
+# Trust zone: PUBLIC BFF. Reached only through Caddy on the shared `edge` network
+# (upstream `commons-public:8792`); it publishes NO host ports. See RUNBOOK.md.
+#
+# Deploy by tag:   TAG=<git sha> docker compose -f deploy/compose.yaml up -d --wait
+# Not live yet: production is still the NSSM service on server-pc (cutover blocked on D1, and
+# on how commons-api shares the two hand-off files: RUNBOOK.md, "Hand-off files").
+name: commons-public
+
+services:
+  app:
+    image: ghcr.io/vekbui96/commons-public:${TAG:-latest}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp # nothing writes here today; kept so a read-only root never surprises
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+    # Per-host config (no secrets: the gateway has none), mode 600. Names: deploy/.env.example.
+    # It must set GATEWAY_TRUSTED_PROXIES, or the gateway refuses to start.
+    env_file: /srv/secrets/commons-public.env
+    # `environment` wins over env_file: the container layout holds even if a Windows-style file is copied.
+    environment:
+      NODE_ENV: production
+      GATEWAY_CONTAINER: "1"
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_PORT: "8792"
+      GATEWAY_SNAPSHOT_PATH: /snapshot/public-tags.json
+      GATEWAY_DB_PATH: /data/public.db
+
+    volumes:
+      # public.db (read-write, irreplaceable run history; commons-api reads it read-only).
+      # Default: the named volume below. Set COMMONS_PUBLIC_DATA to a host directory (owned by
+      # 10001) for a bind mount instead.
+      - ${COMMONS_PUBLIC_DATA:-data}:/data
+      # public-tags.json, written by commons-api. A DIRECTORY mount, never a single-file one:
+      # commons-api replaces the file by rename, and a file bind mount would keep the old inode.
+      - ${COMMONS_PUBLIC_SNAPSHOT:-snapshot}:/snapshot:ro
+
+    expose: ["8792"]
+    networks:
+      edge:
+        aliases: [commons-public] # Caddy's upstream; `app` alone would clash across stacks on edge
+      internal: {}
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8792/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    # NSSM node.exe working set on server-pc: ~61 MB (2026-12-02), x2. Heap is capped at 48 MB.
+    mem_limit: 128m
+    # The gateway closes the server and the db on SIGTERM and gives up after 3 s.
+    stop_grace_period: 10s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  # Shared with Caddy/cloudflared (homelab stacks/edge). The gateway makes no outbound calls.
+  edge:
+    external: true
+  # This app's private network. Nothing else joins it today; kept per plan §6.2.
+  internal:
+    internal: true
+
+volumes:
+  # Fixed names so a containerized commons-api can mount them as `external: true`
+  # (snapshot read-write, data read-only). RUNBOOK.md, "Hand-off files".
+  data:
+    name: commons-public-data
+  snapshot:
+    name: commons-public-snapshot

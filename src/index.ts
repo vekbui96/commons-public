@@ -5,16 +5,21 @@ import { openStore } from "./store";
 import { createLogger } from "../vendor/node-kit/index.ts";
 import { APP_NAME, VERSION } from "./server";
 
-// The only entry point: one process, one loopback port (8792), exposed by Funnel :10000.
+// The only entry point: one process, one port (8792): loopback on Windows (Funnel :10000),
+// the container's own interface in Docker (Caddy on the edge network; no host port).
 const config = loadConfig();
 const store = openStore(config.dbPath);
 const snapshot = createSnapshot(config.snapshotPath);
-const server = createGateway({ snapshot, store }).listen(config.port, config.host, () => {
-  createLogger({ app: APP_NAME }).info(`commons-public listening on http://${config.host}:${config.port}`, {
-    version: VERSION,
-    snapshot: snapshot.status(),
-  });
-});
+const server = createGateway({ snapshot, store, trustProxy: config.trustProxy }).listen(
+  config.port,
+  config.host,
+  () => {
+    createLogger({ app: APP_NAME }).info(`commons-public listening on http://${config.host}:${config.port}`, {
+      version: VERSION,
+      snapshot: snapshot.status(),
+    });
+  },
+);
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.keepAliveTimeout = 5_000;

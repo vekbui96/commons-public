@@ -9,11 +9,14 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The version /health reports: <package version>+<short commit> (just the package version outside git).
 const pkgVersion = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
-let commit = "";
-try {
-  commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-} catch {
-  // not a git checkout
+// BUILD_COMMIT is set by the Dockerfile (the image build has no .git); otherwise ask git.
+let commit = (process.env.BUILD_COMMIT ?? "").trim().slice(0, 7);
+if (!commit) {
+  try {
+    commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  } catch {
+    // not a git checkout
+  }
 }
 const version = commit ? `${pkgVersion}+${commit}` : pkgVersion;
 rmSync(path.join(root, "dist"), { recursive: true, force: true });

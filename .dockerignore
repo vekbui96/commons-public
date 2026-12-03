@@ -1,0 +1,23 @@
+# The Dockerfile COPYs only package*.json, tsconfig.json, scripts/build.mjs, vendor/node-kit and src.
+# Everything else stays out of the build context, secrets above all.
+.git/
+.github/
+.claude/
+node_modules/
+dist/
+coverage/
+data/
+snapshot/
+logs/
+*.log
+*.db
+*.db-*
+deploy/
+docs/
+test/
+*.md
+.vscode/
+.idea/
+**/.env
+**/.env.*
+!**/.env.example

@@ -29,25 +29,29 @@ limits answer `429 rate_limited` / `503 busy` with `retryAfter`.
 ```
 src/
   index.ts      entry: one process, 127.0.0.1:8792
-  config.ts     GATEWAY_* env (refuses a non-loopback host)
+  config.ts     GATEWAY_* env (refuses a non-loopback host outside a container)
   server.ts     routes, CORS, client IP, limits wiring, audit
   snapshot.ts   public-tags.json loader (re-stat ≤1/s), constant-time key check
   validate.ts   ids, keys, URLs, the public projection of each action
   store.ts      public.db: meta, public_runs, public_audit; pruning
   limits.ts     fixed-window counters, lockout, log dedupe and daily cap
+  proxy.ts      trusted-proxy check for X-Forwarded-For (GATEWAY_TRUSTED_PROXIES)
 scripts/        build.mjs (dist/index.js), deploy.ps1 (NSSM)
+deploy/         compose.yaml, .env.example, RUNBOOK.md, ci-smoke.sh (container; not live)
 test/           gateway tests through a real listener
 ```
 
 ## Config
 
-| Variable                | Default                 | Notes                                                              |
-| ----------------------- | ----------------------- | ------------------------------------------------------------------ |
-| `GATEWAY_PORT`          | `8792`                  |                                                                    |
-| `GATEWAY_HOST`          | `127.0.0.1`             | must be loopback; start fails otherwise                            |
-| `GATEWAY_SNAPSHOT_PATH` | `data/public-tags.json` | production: `D:\services\commons-public\snapshot\public-tags.json` |
-| `GATEWAY_DB_PATH`       | `data/public.db`        | production: `D:\services\commons-public\data\public.db`            |
-| `NODE_ENV`              | unset                   | `production` on the service                                        |
+| Variable                  | Default                 | Notes                                                                                                              |
+| ------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `GATEWAY_PORT`            | `8792`                  |                                                                                                                    |
+| `GATEWAY_HOST`            | `127.0.0.1`             | must be loopback; start fails otherwise                                                                            |
+| `GATEWAY_SNAPSHOT_PATH`   | `data/public-tags.json` | production: `D:\services\commons-public\snapshot\public-tags.json`                                                 |
+| `GATEWAY_DB_PATH`         | `data/public.db`        | production: `D:\services\commons-public\data\public.db`                                                            |
+| `NODE_ENV`                | unset                   | `production` on the service                                                                                        |
+| `GATEWAY_TRUSTED_PROXIES` | `loopback`              | peers whose `X-Forwarded-For` is believed: `loopback`, IPs, CIDRs, comma-separated                                 |
+| `GATEWAY_CONTAINER`       | unset                   | `1` only in the container image: allows a non-loopback `GATEWAY_HOST` and makes `GATEWAY_TRUSTED_PROXIES` required |
 
 ## Hand-off files
 
@@ -71,8 +75,9 @@ test/           gateway tests through a real listener
   limit, JSON content type required, body ignored.
 - Key: SHA-256 compared with `timingSafeEqual`, against a dummy hash when the id is
   unknown. The key is never logged or stored; `?k=` in a query is ignored.
-- Client IP: the last `X-Forwarded-For` entry only when the TCP peer is loopback
-  (tailscaled's Funnel proxy appends it); otherwise the peer address.
+- Client IP: the last `X-Forwarded-For` entry only when the TCP peer is a trusted proxy
+  (default loopback: tailscaled's Funnel proxy appends it; `GATEWAY_TRUSTED_PROXIES` names
+  Caddy in the container); otherwise the peer address.
 - Node limits: `--max-old-space-size=48`; server header/request timeouts.
 
 ### Limits
@@ -129,6 +134,16 @@ npm run deploy -- -Rollback    # put dist.prev back
 npm run deploy -- -Remove      # stop + remove the service; keeps data\, snapshot\, logs\
 curl.exe -s http://127.0.0.1:8792/health
 ```
+
+### Container (ready, not live)
+
+`Dockerfile` (Node 24 alpine, UID 10001, read-only root), `deploy/compose.yaml` (public BFF on
+`edge` as `commons-public:8792` + `internal`, no host ports; volumes `commons-public-data` and
+`commons-public-snapshot`), `deploy/.env.example` and `deploy/RUNBOOK.md` (cutover, rollback,
+how the hand-off files work while commons-api stays on Windows). CI builds the image, smoke-tests
+it through compose (`deploy/ci-smoke.sh`) and on `main` pushes
+`ghcr.io/vekbui96/commons-public:<sha>` and `:latest`. Nothing switches until the Docker host
+(plan D1) exists and Ve says go.
 
 ### Low privilege (trade-off)
 
