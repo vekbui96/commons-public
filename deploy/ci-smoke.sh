@@ -139,7 +139,7 @@ ok "XFF from an untrusted edge peer is ignored (keyed on its own address)"
 
 # 11. node is PID 1 and runs as 10001; the root filesystem is read-only.
 # (/proc/1/comm is the main thread's name, which Node changes; the cmdline is what ran.)
-pid1="$(docker exec "$cid" sh -c 'tr " " " " < /proc/1/cmdline')"
+pid1="$(docker exec "$cid" cat /proc/1/cmdline | tr -s '\000' ' ')"
 case "$pid1" in node\ *dist/index.js*) ;; *) fail "PID 1 is: $pid1" ;; esac
 puid="$(docker exec "$cid" awk '/^Uid:/{print $2}' /proc/1/status)"
 [ "$puid" = "10001" ] || fail "node runs as uid $puid"
