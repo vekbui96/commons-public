@@ -69,7 +69,7 @@ write_snapshot() {
     fs.chmodSync("/snapshot/.tmp", 0o644);
     fs.renameSync("/snapshot/.tmp", "/snapshot/public-tags.json");' "$1"
 }
-docker volume create commons-public-snapshot >/dev/null
+"${COMPOSE[@]}" up --no-start >/dev/null 2>&1   # creates the networks and both volumes, empty
 write_snapshot "[{\"id\":\"cat-fed\",\"name\":\"Fed the cat\",\"keyHash\":\"$KEY_HASH\",\"action\":{\"type\":\"log\",\"params\":{\"label\":\"Fed the cat\"}}}]"
 
 # 5. Up, and wait for the compose healthcheck to report healthy.
@@ -117,24 +117,24 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 192.0.2.12" 
 ok "snapshot replaced by rename is picked up (directory mount)"
 
 # 10. X-Forwarded-For: believed from the trusted proxy, not from another container on edge.
-#     10 tag_unavailable answers per IP are allowed; the 11th is 429 (then a 10-minute lockout).
-for i in $(seq 1 11); do
+#     The 11th tag_unavailable answer in a minute locks that IP out for 10 minutes: the 12th is 429.
+for i in $(seq 1 12); do
   code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 198.51.100.1" "$base/public/v1/nfc/t/nope$i")"
 done
-[ "$code" = "429" ] || fail "11th unknown-tag answer for one forwarded IP was $code, want 429"
+[ "$code" = "429" ] || fail "12th unknown-tag request for one forwarded IP was $code, want 429"
 code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 198.51.100.2" "$base/public/v1/nfc/t/nope")"
 [ "$code" = "404" ] || fail "a different forwarded IP was $code, want 404 (XFF from the proxy ignored?)"
 ok "XFF from the trusted proxy picks the rate-limit bucket"
 last="$(docker run --rm --network edge --entrypoint node "$IMAGE" -e '
   (async () => {
     let s = 0;
-    for (let i = 1; i <= 11; i++) {
+    for (let i = 1; i <= 12; i++) {
       const r = await fetch(process.argv[1] + "/public/v1/nfc/t/nope" + i, { headers: { "X-Forwarded-For": "198.51.100." + (100 + i) } });
       s = r.status;
     }
     console.log(s);
   })();' "http://commons-public:8792")"
-[ "$last" = "429" ] || fail "an untrusted edge peer rotating XFF got $last on the 11th, want 429"
+[ "$last" = "429" ] || fail "an untrusted edge peer rotating XFF got $last on the 12th, want 429"
 ok "XFF from an untrusted edge peer is ignored (keyed on its own address)"
 
 # 11. node is PID 1 and runs as 10001; the root filesystem is read-only.
