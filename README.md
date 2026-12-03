@@ -36,8 +36,11 @@ src/
   store.ts      public.db: meta, public_runs, public_audit; pruning
   limits.ts     fixed-window counters, lockout, log dedupe and daily cap
   proxy.ts      trusted-proxy check for X-Forwarded-For (GATEWAY_TRUSTED_PROXIES)
-scripts/        build.mjs (dist/index.js), deploy.ps1 (NSSM)
-deploy/         compose.yaml, .env.example, RUNBOOK.md, ci-smoke.sh (container; not live)
+  handoff.ts    consistent public.db copy (VACUUM INTO) for commons-api across the VM boundary
+  export.ts     CLI for it: node dist/export.js <target> (docker exec; never run by the gateway)
+scripts/        build.mjs (dist/index.js, dist/export.js), deploy.ps1 (NSSM)
+deploy/         compose.yaml, compose.vm.yaml, .env.example, RUNBOOK.md, ci-smoke.sh (container),
+                vm-sync.ps1 (host-side hand-off sync for the docker-host VM)
 test/           gateway tests through a real listener
 ```
 
@@ -135,15 +138,24 @@ npm run deploy -- -Remove      # stop + remove the service; keeps data\, snapsho
 curl.exe -s http://127.0.0.1:8792/health
 ```
 
-### Container (ready, not live)
+### Container and the docker-host VM (cutover ready, run by Ve)
 
 `Dockerfile` (Node 24 alpine, UID 10001, read-only root), `deploy/compose.yaml` (public BFF on
 `edge` as `commons-public:8792` + `internal`, no host ports; volumes `commons-public-data` and
 `commons-public-snapshot`), `deploy/.env.example` and `deploy/RUNBOOK.md` (cutover, rollback,
 how the hand-off files work while commons-api stays on Windows). CI builds the image, smoke-tests
 it through compose (`deploy/ci-smoke.sh`) and on `main` pushes
-`ghcr.io/vekbui96/commons-public:<sha>` and `:latest`. Nothing switches until the Docker host
-(plan D1) exists and Ve says go.
+`ghcr.io/vekbui96/commons-public:<sha>` and `:latest`.
+
+Ve approved moving the gateway into the docker-host VM (2026-12-02) while commons-api stays on
+Windows. One elevated script does it, dry run by default:
+`D:projectsplans6-12-02-server-architecturephase3cutover-commons-public.ps1 [-Apply | -Rollback]`.
+After it: the container publishes `192.168.250.10:8792` (VM-internal switch only), Funnel
+:10000 targets it, the NSSM service is stopped and **Disabled** (kept 2 weeks for `-Rollback`), and
+the task `Commonscommons-public-vm-sync` (`deploy/vm-sync.ps1`) carries the snapshot into the VM
+on change (~1-3 s) and a consistent `public.db` copy back every minute. Design, status file,
+failure modes: `deploy/RUNBOOK.md`, "docker-host VM". Until Ve runs `-Apply`, the NSSM service
+above is production.
 
 ### Low privilege (trade-off)
 
@@ -184,7 +196,10 @@ If the restricted SID ever stops the service from starting (`.err.log`, or NSSM 
 event log), `sc.exe sidtype commons-public unrestricted` and redeploy; that keeps the
 virtual account but loses the write restriction.
 
-### Funnel (applied by the main session, not by this repo)
+### Funnel (applied by the main session or the cutover script, not by this repo's deploy)
+
+After the VM cutover the target is `http://192.168.250.10:8792` instead (the script switches it and
+back; `-Rollback` restores the line below).
 
 ```powershell
 & 'C:\Program Files\Tailscale\tailscale.exe' funnel --bg --https=10000 http://127.0.0.1:8792

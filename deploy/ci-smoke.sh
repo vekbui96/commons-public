@@ -109,6 +109,16 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 192.0.2.11" 
 docker exec "$cid" sh -c 'stat -c "%u %n" /data/public.db' | grep -q '^10001 /data/public.db$' || fail "public.db not owned by 10001"
 ok "tag read 200, run 200 (public.db written by 10001), unknown tag 404"
 
+# 8b. The public.db hand-off copy (RUNBOOK.md, "docker-host VM"): export.js next to the running
+#     gateway, as uid 10001, VACUUM INTO a writable path (here the tmpfs; in the VM /export).
+out="$(docker exec "$cid" node dist/export.js /tmp/handoff.db)"
+echo "$out"
+echo "$out" | jq -e '.ok == true and .maxId >= 1 and .runs >= 1 and (.instance | length) >= 8 and (.sha256 | length) == 64' >/dev/null \
+  || fail "export.js: $out"
+docker exec "$cid" sh -c 'stat -c "%a" /tmp/handoff.db' | grep -qx '644' || fail "export copy is not mode 644"
+if docker exec "$cid" node dist/export.js /app/x.db >/dev/null 2>&1; then fail "export wrote into the read-only root"; fi
+ok "export.js makes a consistent copy with the run (mode 644); fails cleanly on a read-only target"
+
 # 9. The snapshot is replaced by rename (as commons-api does it) and the gateway sees the new one.
 write_snapshot '[]'
 sleep 2

@@ -1,0 +1,22 @@
+# Overlay for the docker-host VM while Tailscale Funnel :10000 on the Windows host is still the
+# front door (no Caddy yet) and commons-api stays on Windows. RUNBOOK.md, "docker-host VM".
+#
+#   sudo docker compose -p commons-public --env-file /srv/stacks/commons-public/stack.env \
+#     -f /srv/stacks/commons-public/compose.yaml -f /srv/stacks/commons-public/compose.vm.yaml up -d --wait
+#
+# stack.env (written by the cutover script; no secrets): TAG, COMMONS_PUBLIC_BIND,
+# COMMONS_PUBLIC_DATA, COMMONS_PUBLIC_SNAPSHOT, COMMONS_PUBLIC_EXPORT.
+# /srv/secrets/commons-public.env sets GATEWAY_TRUSTED_PROXIES=192.168.250.1: the Windows host's
+# address on the internal switch, where tailscaled (the Funnel proxy) connects from. Docker's
+# DNAT keeps that source address, so the gateway believes X-Forwarded-For only from it.
+services:
+  app:
+    ports:
+      # The VM's internal address only (Hyper-V internal switch; ufw + DOCKER-USER admit 8792 from
+      # 192.168.250.1 alone). Funnel :10000 -> http://192.168.250.10:8792.
+      - "${COMMONS_PUBLIC_BIND:-192.168.250.10}:8792:8792"
+    volumes:
+      # Hand-off copy of public.db for commons-api on Windows: `docker exec ... node dist/export.js
+      # /export/public.db` (a VACUUM INTO, never a raw copy), pulled every minute by the host's
+      # vm-sync task. Only that tool writes here; the gateway never does.
+      - ${COMMONS_PUBLIC_EXPORT:-/srv/data/commons-public/export}:/export

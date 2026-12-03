@@ -1,4 +1,4 @@
-// Production build: compiles src/index.ts to one plain ESM file, dist/index.js, so the
+// Production build: compiles src/index.ts to plain ESM, dist/index.js (plus dist/export.js), so the
 // service runs on node directly, not under tsx. Packages stay external (node_modules).
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
@@ -22,8 +22,10 @@ const version = commit ? `${pkgVersion}+${commit}` : pkgVersion;
 rmSync(path.join(root, "dist"), { recursive: true, force: true });
 await build({
   absWorkingDir: root,
-  entryPoints: [path.join(root, "src", "index.ts")],
-  outfile: path.join(root, "dist", "index.js"),
+  // index.js: the gateway. export.js: the public.db hand-off copy (deploy/RUNBOOK.md), run with
+  // `docker exec ... node dist/export.js`, never by the gateway itself.
+  entryPoints: [path.join(root, "src", "index.ts"), path.join(root, "src", "export.ts")],
+  outdir: path.join(root, "dist"),
   bundle: true,
   format: "esm",
   platform: "node",

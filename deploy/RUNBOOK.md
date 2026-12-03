@@ -1,11 +1,13 @@
 # commons-public: container runbook
 
 Plan of record: `D:\projects\plans\2026-12-02-server-architecture\README.md` (Phase 3).
-Status: **container-ready, not cut over.** Production is still the NSSM service
-`commons-public` on server-pc (`127.0.0.1:8792`, virtual account `NT SERVICE\commons-public`,
-restricted SID) behind Tailscale Funnel :10000. Cutover is blocked on decision D1 (a Docker host
-that starts at boot) and on how commons-api shares the two hand-off files (below; D8 is
-undecided). Nothing in this file has been run against production.
+Status: **cutover approved by Ve (2026-12-02), script ready, not run yet.** Production is still the
+NSSM service `commons-public` on server-pc (`127.0.0.1:8792`, virtual account
+`NT SERVICE\commons-public`, restricted SID) behind Tailscale Funnel :10000 until Ve runs
+`D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-commons-public.ps1 -Apply`.
+D1 is done (the docker-host VM starts at boot); commons-api stays on Windows (D8 undecided), so the
+hand-off files cross the VM boundary with a host-side sync: section **"docker-host VM"** below has
+the design and the decisions. The Caddy sections describe the later Phase 2 shape.
 
 ## Trust zone and networks
 
@@ -197,14 +199,115 @@ Node flags are baked into the image's entrypoint, the same as the service's `App
   checkout `npm run deploy` built in.
 - SIGTERM closes the server and the database (exit 0 within 3 s); NSSM sends Ctrl-C then kills.
 
+## docker-host VM: the cutover Ve approved (Funnel to a VM port, commons-api on Windows)
+
+One elevated script, dry run by default, `-Apply`, `-Rollback` (`-Rollback -DryRun` to preview):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-commons-public.ps1          # dry run
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-commons-public.ps1 -Apply   # elevated
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-commons-public.ps1 -Rollback
+```
+
+The script's header lists every step, the verification and the automatic rollback. Public taps
+fail for about a minute during `-Apply` (the Windows service stops before `public.db` is copied,
+so no run is lost); do it at a quiet time.
+
+### Layout after the cutover
+
+| Thing           | Value                                                                                                                                                                                                                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Container       | `commons-public-app-1`, project `commons-public`, image `ghcr.io/vekbui96/commons-public:<sha>` (in the VM: already there, an anonymous pull, or `docker build` in the VM from `git archive <sha>`; no GitHub token is stored anywhere)                                                                                                          |
+| Stack           | `/srv/stacks/commons-public/`: `compose.yaml` + `compose.vm.yaml` (this repo, at that sha) + `stack.env` (TAG and the bind paths). `sudo docker compose -p commons-public --env-file /srv/stacks/commons-public/stack.env -f /srv/stacks/commons-public/compose.yaml -f /srv/stacks/commons-public/compose.vm.yaml ps`                           |
+| Config          | `/srv/secrets/commons-public.env` (root, 600): `GATEWAY_TRUSTED_PROXIES=192.168.250.1`                                                                                                                                                                                                                                                           |
+| Port            | `192.168.250.10:8792` only (the VM's internal-switch address). 8792 is in `/etc/homelab/ports`: ufw and DOCKER-USER admit it from `192.168.250.1` alone                                                                                                                                                                                          |
+| Route           | Funnel :10000 → `http://192.168.250.10:8792` (only that handler changed)                                                                                                                                                                                                                                                                         |
+| Data            | bind dirs instead of the named volumes: `/srv/data/commons-public/data` (10001, 700: `public.db`), `snapshot` (ve, 755: `public-tags.json`, mounted read-only), `export` (10001, 755: the hand-off copy)                                                                                                                                         |
+| Sync            | task `\Commons\commons-public-vm-sync` (VeBui, S4U, at startup + every minute as a watchdog, restart on failure; a mutex keeps one copy) running `D:\services\commons-public\vm-sync\vm-sync.ps1` (this repo's `deploy/vm-sync.ps1`). Status `D:\services\commons-public\vm-sync\status.json`, log `D:\services\commons-public\logs\vm-sync.log` |
+| Windows service | `commons-public` stopped, start type **Disabled**, not deleted, files kept (2-week rollback)                                                                                                                                                                                                                                                     |
+| State           | `D:\vms\docker-host\state.json`: `commonsPublic = vm` (the hub's checks follow it)                                                                                                                                                                                                                                                               |
+
+### Decisions (2026-12-02)
+
+1. **Snapshot, Windows → VM: a host-side sync, push on change.** Option 2 above, as a long-running
+   task rather than a hook in commons-api: commons-api runs as LocalSystem and would need the VM's
+   ssh key and an outbound path, and its writer would block on the VM. The task polls the file's
+   mtime/size every second; on a change with a new SHA-256 it copies the bytes with scp to
+   `.public-tags.json.sync` in the snapshot bind dir and renames it over `public-tags.json` (atomic,
+   so the gateway, which re-stats by mtime/size at most once a second, never reads half a file). The
+   SHA-256 printed after the rename must match. **Measured: a change reaches the container in
+   ~1.2 s** (rehearsal against a throwaway container in the VM, 2026-12-02). Every minute it also
+   compares the VM's SHA-256 with the Windows file and pushes again on a mismatch. Through a reboot:
+   the task starts at boot, the VM 90 s later; until ssh answers it backs off (5 s doubling to 60 s)
+   and pushes on the first success. The container keeps the last pushed snapshot across VM reboots,
+   so it serves the pre-reboot tag set for those seconds at most.
+   Not ssh stdin: .NET's redirected stdin can put a UTF-8 BOM in front of the bytes (it depends on
+   the console's input encoding), which changed the hash in the rehearsal.
+2. **public.db, VM → Windows: a consistent copy every minute.** `docker exec commons-public-app-1
+node dist/export.js /export/public.db` (`src/handoff.ts`): `VACUUM INTO` from a read-only
+   connection is one read transaction, so the copy is a single point in time while the gateway keeps
+   writing, and the live file is never touched; `integrity_check` on the copy, mode 644. The task
+   scp's it next to `D:\services\commons-public\data\public.db` (inherits the folder's ACL), checks
+   size, SHA-256 and the SQLite header, and swaps it in with ReplaceFile (retried while commons-api
+   holds the file open; commons-api opens it read-only for milliseconds every few seconds). Skipped
+   when nothing changed. commons-api needs **no change**: `readPublicRuns` opens the file fresh on
+   every import, and the copy keeps `meta.instance` and the run ids, so its `{instance, lastId}`
+   cursor carries on; a replaced file with the same instance just has more rows. **Extra lag: runs show
+   up in private Commons within about a minute** (plus commons-api's own 5 s import throttle);
+   accepted. Guards: the task refuses a copy whose highest run id is lower than one it already pulled
+   for the same instance (the VM's data was reset or restored: a person decides), and never swaps
+   while the Windows service `commons-public` is running (it owns the file then, e.g. after a
+   rollback). The hub's offsite backup keeps snapshotting the Windows `public.db`, now this copy,
+   at most a minute old (open question 4 below).
+3. **Route: Funnel :10000 → `http://192.168.250.10:8792`.** `compose.vm.yaml` publishes on the VM's
+   internal address only. Docker's DNAT keeps the source address, so the gateway's TCP peer is the
+   Windows host (`192.168.250.1`, where tailscaled proxies from): `GATEWAY_TRUSTED_PROXIES=192.168.250.1`
+   (not `loopback`: nothing in the container proxies). tailscaled appends the real client address to
+   `X-Forwarded-For` and the gateway keys on the last entry. The script proves it: 12 unknown-tag
+   requests forwarded for one TEST-NET address get 429 while another gets 404 (distinct buckets), and
+   a request through Funnel that spoofs the locked address in `X-Forwarded-For` still gets 404. It
+   runs the same spoof probe against today's route first, as the baseline.
+
+### Watching it
+
+- Hub (`D:\hub\registry\health.yaml`, once `state.json` says `commonsPublic = vm`):
+  `http:commons-public-local` checks `http://192.168.250.10:8792/health`, `vm:commons-public-app-1`
+  the container, `vm:commons-public-sync` that `status.json` is ok and under 5 minutes old, and
+  `svc:commons-public` reports the Disabled service as info. `http:commons-public-funnel` is unchanged.
+- By hand: `Get-Content D:\services\commons-public\vm-sync\status.json`;
+  `ssh docker-host docker logs --tail 50 commons-public-app-1`;
+  `Get-ScheduledTask -TaskPath \Commons\ -TaskName commons-public-vm-sync | Get-ScheduledTaskInfo`.
+- One-off sync run for a diagnosis (stop the task first; the mutex allows one copy):
+  `powershell -NoProfile -ExecutionPolicy Bypass -File D:\services\commons-public\vm-sync\vm-sync.ps1 -Once`.
+
+### What breaks and what happens
+
+| Failure                          | Effect                                                                                                                                                               | What to do                                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Sync task dead                   | snapshot changes stop reaching the gateway (a disabled tag keeps working), runs stop showing up in private Commons; the watchdog trigger restarts it within a minute | hub `vm:commons-public-sync` alerts after 5 min; look at the log                                    |
+| VM down                          | public taps fail (Funnel answers 502); runs are safe in the VM                                                                                                       | `Start-VM docker-host`; `-Rollback` if it stays down                                                |
+| Container down                   | the same                                                                                                                                                             | `docker logs`; `sudo docker compose ... up -d` with the stack command above                         |
+| Copy refused (run ids went back) | the Windows copy stays as it was; `status.json` says why                                                                                                             | find out why the VM's `public.db` is older (a restore?), then move `status.json` aside to accept it |
+
+### Rollback
+
+`cutover-commons-public.ps1 -Rollback` (2-week window): removes the sync task, points Funnel home,
+takes a final consistent export of the VM's `public.db` and copies it over the Windows file (after a
+backup), sets the service Automatic and starts it, checks health locally and through Funnel, stops the
+container (stack, bind dirs and image kept) and records `commonsPublic = windows`. If the Windows
+side does not come up, it puts the VM route back. After the 2 weeks: `npm run deploy -- -Remove`
+(elevated) retires the NSSM service; keep `D:\services\commons-public\data` (the sync writes there).
+
 ## Open questions for cutover
 
-1. Route while Funnel :10000 is the front door: a VM port the Windows host can reach, or wait for
-   Phase 2 (Caddy + Cloudflare)? Same question as the contact API.
+1. ~~Route while Funnel :10000 is the front door~~: decided, a VM port (`192.168.250.10:8792`); see
+   "docker-host VM". Phase 2 (Caddy) replaces it later.
 2. Caddy's client-IP setup behind cloudflared (`trusted_proxies`, `Cf-Connecting-IP`), and a
    pinned Caddy address on `edge` (homelab edge stack), so `GATEWAY_TRUSTED_PROXIES` names one IP.
-3. The hand-off option (1–5 above), which depends on D8.
-4. Backups: today the hub's offsite backup (`D:\hub\scripts\offsite-backup.ps1`) snapshots
-   `D:\services\commons-public\data\public.db`. At cutover the `commons-public-data` volume
-   must move into the platform backup (restic + `VACUUM INTO`) in the same change, and the hub
-   script's path updated or dropped.
+3. ~~The hand-off option~~: option 2 (copy jobs) while commons-api is on Windows; option 1 once D8
+   moves commons-api into the VM too.
+4. Backups: the hub's offsite backup (`D:\hub\scripts\offsite-backup.ps1`) snapshots
+   `D:\services\commons-public\data\public.db`; after the VM cutover that file is the sync's copy
+   (at most a minute old), so it keeps working unchanged. The VM's own copy is also in the hub's
+   weekly VM export. When commons-api moves too (D8), move the data into the platform backup
+   (restic + `VACUUM INTO`).

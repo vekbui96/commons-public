@@ -42,6 +42,13 @@ commons and nfc-controls. Details: `README.md`.
   (elevated) installs or updates the NSSM service `commons-public` (virtual account
   `NT SERVICE\commons-public`, restricted SID) in `D:\services\commons-public` on
   `127.0.0.1:8792`. `npm run deploy -- -Rollback`, `npm run deploy -- -Remove`.
+- **docker-host VM cutover (Ve approved 2026-12-02):** one elevated script,
+  `D:\projects\plans\2026-12-02-server-architecture\phase3\cutover-commons-public.ps1`
+  (dry run / `-Apply` / `-Rollback`), moves the gateway into the VM (`192.168.250.10:8792`,
+  `GATEWAY_TRUSTED_PROXIES=192.168.250.1`), switches Funnel :10000 there, disables (not deletes)
+  the NSSM service and installs the hand-off sync task `\Commons\commons-public-vm-sync`
+  (`deploy/vm-sync.ps1`). Until Ve has run it, the NSSM service is production. Details:
+  `deploy/RUNBOOK.md`, "docker-host VM".
 - Port 8792 is this gateway's. 8790 is the private commons-api; 8080, 8787, 8788,
   8200 belong to other services.
 - **Funnel :10000 → 127.0.0.1:8792 is applied by the main session**, not by this
