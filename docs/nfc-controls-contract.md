@@ -347,3 +347,24 @@ Test vector: `id` = `k7m2q9xpa3b4`, `key` = `AAAAAAAAAAAAAAAAAAAAAAAA`
 4. On tap: `POST <gateway>/nfc/t/<id>/run` with `X-Tag-Key`, a fresh `Idempotency-Key`,
    `Content-Type: application/json` and body `{}`. For `open_url`, navigate in the same
    tap and send the run with `keepalive: true`.
+
+## Token roles
+
+Commons and `<nfc-controls>` both style with the shared design system, `@vekbui96/design-system`
+(commons theme), each pinned to a release tag (`github:vekbui96/design-system#vX.Y.Z`). On Commons
+the element inherits the roles below into its shadow DOM; the standalone page loads the theme itself.
+The element's own CSS and the shared `ui-*` component CSS it imports use **only** these. Commons'
+`src/styles/tokens.test.ts` asserts that each role exists in light and dark in the pinned package
+and that this list covers every role the shared components use; nfc-controls' `test/roles.ts` and
+`test/styles.test.ts` hold its side.
+
+- **Colours:** `--bg`, `--surface`, `--surface-2`, `--text`, `--text-muted`, `--line`,
+  `--line-strong`, `--accent`, `--accent-hover`, `--accent-soft`, `--on-accent`, `--focus`, `--ok`,
+  `--ok-bg`, `--warn`, `--warn-bg`, `--danger`, `--danger-hover`, `--danger-bg`, `--on-danger`.
+- **Surfaces and effects:** `--shadow-raised`, `--scrim`, `--scrollbar-thumb`.
+- **App tints** (the `ui-mark` tile): `--tint-{cobalt,indigo,steel,slate,stone}-{bg,fg}`.
+- **Scales:** `--space-1` … `--space-24`; `--text-sm` … `--text-2xl`, `--text-display`;
+  `--weight-regular`, `--weight-medium`, `--weight-semibold`; `--leading-tight`, `--leading-body`;
+  `--radius-sm`, `--radius`, `--radius-lg`, `--radius-full`, `--hairline`; `--tap` (44px),
+  `--gutter`, `--column`, `--column-wide`, `--column-full`; `--ease`, `--duration`;
+  `--font-sans`, `--font-display`, `--font-mono`.
