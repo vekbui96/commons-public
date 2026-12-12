@@ -11,8 +11,9 @@ Identical in `vekbui96/commons-api`, `vekbui96/commons-public`, `vekbui96/common
 - **Editing is private:** the "NFC controls" tab in private Commons, through the private
   commons-api app `/api/apps/nfc-controls/` (tailnet only, owner only).
 - **Running is public:** the runner calls the public gateway `commons-public`
-  (Funnel :10000 today; the Cloudflare edge `tags.<DOMAIN>` after the edge cutover,
-  "Public edge (Cloudflare)" below). It never calls the private API.
+  through the Cloudflare edge `tags.common-v.com` (live since 2026-12-12; Funnel :10000
+  stays up as the rollback until about 2026-12-26, "Public edge (Cloudflare)" below).
+  It never calls the private API.
 - Three action types: `open_url`, `log`, `note`. No forward, toggle or checklist.
 - Nothing runs on page load. The runner always shows one **Run** button. No auto-run.
 - Run history: per tag, the newest 200 runs or everything from the last 180 days,
@@ -20,13 +21,13 @@ Identical in `vekbui96/commons-api`, `vekbui96/commons-public`, `vekbui96/common
 
 ## URLs
 
-| What                                     | URL                                                               |
-| ---------------------------------------- | ----------------------------------------------------------------- |
-| Tag link (written on the tag)            | `https://vekbui96.github.io/commons/#/t/<id>?k=<key>`             |
-| Public gateway base (`VITE_NFC_GATEWAY`) | `https://server-pc.tail0e4194.ts.net:10000/public/v1`             |
-| Public gateway base, Cloudflare edge     | `https://tags.<DOMAIN>/public/v1` (after the edge cutover)        |
-| Static backup copy                       | `https://vekbui96.github.io/commons-nfc-tags/tags.json`           |
-| Private editor API                       | `https://server-pc.tail0e4194.ts.net:8445/api/apps/nfc-controls/` |
+| What                                     | URL                                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------ |
+| Tag link (written on the tag)            | `https://vekbui96.github.io/commons/#/t/<id>?k=<key>`                          |
+| Public gateway base (`VITE_NFC_GATEWAY`) | `https://tags.common-v.com/public/v1` (Cloudflare edge, live since 2026-12-12) |
+| Rollback gateway base (Funnel)           | `https://server-pc.tail0e4194.ts.net:10000/public/v1` (until about 2026-12-26) |
+| Static backup copy                       | `https://vekbui96.github.io/commons-nfc-tags/tags.json`                        |
+| Private editor API                       | `https://server-pc.tail0e4194.ts.net:8445/api/apps/nfc-controls/`              |
 
 - `id`: 12 random characters `[a-z0-9]` made by the server, or a claimed id matching
   `^[a-z0-9]+(-[a-z0-9]+)*$`, 1-32 characters. Fixed once created.
@@ -202,8 +203,10 @@ setting is unset on this server (local development, or no backup token yet).
 
 ## Public gateway (`commons-public`)
 
-Base `https://server-pc.tail0e4194.ts.net:10000/public/v1` (Funnel :10000 →
-`127.0.0.1:8792`). Only these routes exist; anything else is
+Base `https://tags.common-v.com/public/v1` (Cloudflare edge, live since 2026-12-12; see
+"Public edge (Cloudflare)"). Rollback base until about 2026-12-26:
+`https://server-pc.tail0e4194.ts.net:10000/public/v1` (Funnel :10000 →
+`127.0.0.1:8792`). Both reach the same gateway. Only these routes exist; anything else is
 `404 { "ok": false, "error": "not_found" }`.
 
 | Request                                                                                                              | Success                                                                               |
@@ -234,7 +237,7 @@ Base `https://server-pc.tail0e4194.ts.net:10000/public/v1` (Funnel :10000 →
   `503 { "ok": false, "error": "busy", "retryAfter": <seconds> }`.
 - **CORS:** only an allowed `Origin` gets `Access-Control-Allow-Origin`, set to that
   exact origin (no wildcard, no credentials). Allowed: `https://vekbui96.github.io`,
-  always (written tags point there; never removed), plus `https://commons.<DOMAIN>` once
+  always (written tags point there; never removed), plus `https://commons.common-v.com` once
   the front end moves to a custom domain. The list is `GATEWAY_ALLOWED_ORIGINS`
   (comma-separated exact `https://` origins, no path, no wildcard; unset = the github.io
   origin only; a malformed entry stops the start). A request with any other
@@ -261,13 +264,14 @@ edge). Otherwise the peer address. The gateway never reads `CF-Connecting-IP`.
 
 ### Public edge (Cloudflare)
 
-Phase 2 of the server architecture plan. Status: **prepared, not live** until Ve picks
-`<DOMAIN>` (plan decision D2) and runs the edge cutover
-(`homelab/stacks/edge/README.md`).
+Phase 2 of the server architecture plan. Status: **live since 2026-12-12** (edge
+cutover `EDGE PASS`; domain `common-v.com`, plan decision D2; runbook
+`homelab/stacks/edge/README.md`). The public runner's `VITE_NFC_GATEWAY` (repo variable
+`NFC_GATEWAY` on `vekbui96/commons`) is the edge base.
 
-- **Same gateway, second front door.** `https://tags.<DOMAIN>/public/v1` reaches the
+- **Same gateway, second front door.** `https://tags.common-v.com/public/v1` reaches the
   same container as Funnel, with the same routes, answers, headers and limits. Funnel
-  :10000 stays up in parallel for two weeks after the cutover, then goes.
+  :10000 stays up in parallel as the rollback until about 2026-12-26, then goes.
 - Path: Cloudflare → tunnel (`cloudflared`, `172.30.0.11` on the VM's `edge` network) →
   Caddy (`172.30.0.10`) → `commons-public:8792`. Nothing on server-pc listens to the
   internet for it; the tunnel is outbound only.
@@ -277,7 +281,7 @@ Phase 2 of the server architecture plan. Status: **prepared, not live** until Ve
 - Client IP: Caddy believes `CF-Connecting-IP` only from cloudflared and sends it to the
   gateway as the sole `X-Forwarded-For` entry. A client's own `X-Forwarded-For` or
   `CF-Connecting-IP` never picks a rate-limit bucket.
-- Cloudflare never caches it (cache rule: bypass for `tags.<DOMAIN>`; every answer is
+- Cloudflare never caches it (cache rule: bypass for `tags.common-v.com`; every answer is
   `Cache-Control: no-store`).
 - **Answers that come from Cloudflare, not the gateway:** while the tunnel or the VM is
   down Cloudflare answers `502`/`503`/`530` with an HTML body, and its own rate-limit
@@ -286,8 +290,9 @@ Phase 2 of the server architecture plan. Status: **prepared, not live** until Ve
   network error → the backup copy; a non-JSON `429` → `rate_limited` with `retryAfter`
   from `Retry-After`, else 60.
 - **Front-end switch:** `VITE_NFC_GATEWAY` changes to the edge base only after the
-  cutover script reports `EDGE PASS`. Rollback = set it back to the Funnel base and
-  redeploy Pages.
+  cutover script reports `EDGE PASS`. Done 2026-12-12 (`vekbui96/commons` a7f00c7).
+  Rollback, until Funnel :10000 goes (about 2026-12-26): set `NFC_GATEWAY` back to the
+  Funnel base and redeploy Pages.
 
 ## Hand-off files (commons-api ↔ commons-public)
 
