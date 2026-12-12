@@ -237,8 +237,9 @@ Base `https://tags.common-v.com/public/v1` (Cloudflare edge, live since 2026-12-
   `503 { "ok": false, "error": "busy", "retryAfter": <seconds> }`.
 - **CORS:** only an allowed `Origin` gets `Access-Control-Allow-Origin`, set to that
   exact origin (no wildcard, no credentials). Allowed: `https://vekbui96.github.io`,
-  always (written tags point there; never removed), plus `https://commons.common-v.com` once
-  the front end moves to a custom domain. The list is `GATEWAY_ALLOWED_ORIGINS`
+  always (written tags point there; never removed), plus `https://common-v.com`, where
+  the public front end moved on 2026-12-12 (tag links stay on github.io). The list is
+  `GATEWAY_ALLOWED_ORIGINS`
   (comma-separated exact `https://` origins, no path, no wildcard; unset = the github.io
   origin only; a malformed entry stops the start). A request with any other
   `Origin` gets `403 { "ok": false, "error": "origin_not_allowed" }`. Preflight allows
