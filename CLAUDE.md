@@ -17,8 +17,11 @@ commons and nfc-controls. Details: `README.md`.
   an id exists, never return a stack trace, path or key hash.
 - The key arrives only in `X-Tag-Key`; it is hashed and compared in constant time and
   never logged or stored. Raw IPs are never stored (salted daily hash only).
-- CORS only for `https://vekbui96.github.io`. Listens on loopback only (config refuses
-  anything else); X-Forwarded-For is trusted only from a loopback peer.
+- CORS only for `https://vekbui96.github.io` (always) plus the exact `https://` origins in
+  `GATEWAY_ALLOWED_ORIGINS` (e.g. `https://commons.<DOMAIN>`). Listens on loopback only
+  outside a container (config refuses anything else); X-Forwarded-For is trusted only from
+  `GATEWAY_TRUSTED_PROXIES` (loopback by default). Never read `CF-Connecting-IP`: behind the
+  Cloudflare edge, Caddy turns it into X-Forwarded-For (homelab `stacks/edge`).
 - **Never import from commons-api** or share its database. The only links to it are
   the two hand-off files: it reads `snapshot\public-tags.json` (written by commons-api)
   and writes `data\public.db` (read read-only by commons-api).

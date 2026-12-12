@@ -5,6 +5,7 @@ import { keyMatches, type Snapshot } from "./snapshot";
 import type { RunCode, Store } from "./store";
 import { ExpiringMap, Limits, MINUTE } from "./limits";
 import { isLoopback, type TrustProxy } from "./proxy";
+import { PAGES_ORIGIN } from "./config";
 import { isIdempotencyKey, isTagId, isTagKey, type PublicTag } from "./validate";
 import { createLogger, getRequestId, healthHandler, requestId } from "../vendor/node-kit/index.ts";
 
@@ -14,8 +15,8 @@ export const APP_NAME = "commons-public";
 declare const __GATEWAY_VERSION__: string | undefined;
 export const VERSION: string = typeof __GATEWAY_VERSION__ === "string" ? __GATEWAY_VERSION__ : "dev";
 
-/** The only browser origin that gets CORS headers (contract: "Public gateway"). */
-export const ALLOWED_ORIGIN = "https://vekbui96.github.io";
+/** The default (and always allowed) browser origin for CORS (contract: "Public gateway"). */
+export const ALLOWED_ORIGIN = PAGES_ORIGIN;
 export const PREFIX = "/public/v1";
 const TAG_ROUTE = `${PREFIX}/nfc/t/:id`;
 const RUN_ROUTE = `${PREFIX}/nfc/t/:id/run`;
@@ -30,6 +31,8 @@ export interface GatewayDeps {
   log?: (line: string) => void;
   /** Peers whose X-Forwarded-For is believed (default loopback; GATEWAY_TRUSTED_PROXIES). */
   trustProxy?: TrustProxy;
+  /** Exact origins that get CORS headers (default the Pages origin; GATEWAY_ALLOWED_ORIGINS). */
+  allowedOrigins?: readonly string[];
 }
 
 type RunAnswer = {
@@ -80,6 +83,7 @@ export function createGateway({
   limits = new Limits(),
   now = Date.now,
   trustProxy = isLoopback,
+  allowedOrigins = [ALLOWED_ORIGIN],
   log = (line) =>
     void process.stdout.write(`${line}
 `),
@@ -166,11 +170,12 @@ export function createGateway({
     next();
   });
 
-  // CORS: exactly one origin; any other Origin is refused.
+  // CORS: an exact-match allowlist; any other Origin is refused.
+  const origins = new Set(allowedOrigins);
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     if (origin === undefined) return next();
-    if (origin !== ALLOWED_ORIGIN) {
+    if (!origins.has(origin)) {
       return answer(
         req,
         res,
@@ -179,7 +184,7 @@ export function createGateway({
         { route: "*", code: "origin_not_allowed" },
       );
     }
-    res.set("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
+    res.set("Access-Control-Allow-Origin", origin);
     if (req.method === "OPTIONS") {
       res.set({
         "Access-Control-Allow-Methods": "GET, POST",

@@ -10,16 +10,18 @@ import { APP_NAME, VERSION } from "./server";
 const config = loadConfig();
 const store = openStore(config.dbPath);
 const snapshot = createSnapshot(config.snapshotPath);
-const server = createGateway({ snapshot, store, trustProxy: config.trustProxy }).listen(
-  config.port,
-  config.host,
-  () => {
-    createLogger({ app: APP_NAME }).info(`commons-public listening on http://${config.host}:${config.port}`, {
-      version: VERSION,
-      snapshot: snapshot.status(),
-    });
-  },
-);
+const server = createGateway({
+  snapshot,
+  store,
+  trustProxy: config.trustProxy,
+  allowedOrigins: config.allowedOrigins,
+}).listen(config.port, config.host, () => {
+  createLogger({ app: APP_NAME }).info(`commons-public listening on http://${config.host}:${config.port}`, {
+    version: VERSION,
+    snapshot: snapshot.status(),
+    origins: config.allowedOrigins.length,
+  });
+});
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.keepAliveTimeout = 5_000;

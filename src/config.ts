@@ -16,6 +16,36 @@ export interface Config {
   dbPath: string;
   /** Peers whose X-Forwarded-For is believed (GATEWAY_TRUSTED_PROXIES; default loopback). */
   trustProxy: TrustProxy;
+  /** Browser origins that get CORS headers (GATEWAY_ALLOWED_ORIGINS; default the Pages origin). */
+  allowedOrigins: readonly string[];
+}
+
+/** The Pages origin. Written tags link there, so it is always allowed (contract: "Public gateway"). */
+export const PAGES_ORIGIN = "https://vekbui96.github.io";
+
+/**
+ * GATEWAY_ALLOWED_ORIGINS: comma-separated exact `https://host[:port]` origins (no path, no
+ * wildcard, no trailing slash). Unset or empty means the Pages origin only. The Pages origin is
+ * always in the list. A malformed entry stops the start, so a typo can't lock the runner out
+ * or open CORS wider than meant.
+ */
+export function parseAllowedOrigins(value: string | undefined): string[] {
+  const out = [PAGES_ORIGIN];
+  for (const raw of (value ?? "").split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    let url: URL | null = null;
+    try {
+      url = new URL(entry);
+    } catch {
+      url = null;
+    }
+    if (!url || url.protocol !== "https:" || url.origin !== entry || entry.includes("*")) {
+      throw new Error(`GATEWAY_ALLOWED_ORIGINS: "${entry}" is not an exact https:// origin`);
+    }
+    if (!out.includes(entry)) out.push(entry);
+  }
+  return out;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -50,5 +80,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ),
     dbPath: path.resolve(env.GATEWAY_DB_PATH?.trim() || path.join(ROOT, "data", "public.db")),
     trustProxy: parseTrustedProxies(trustedProxies),
+    allowedOrigins: parseAllowedOrigins(env.GATEWAY_ALLOWED_ORIGINS),
   };
 }

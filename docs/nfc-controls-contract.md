@@ -11,7 +11,8 @@ Identical in `vekbui96/commons-api`, `vekbui96/commons-public`, `vekbui96/common
 - **Editing is private:** the "NFC controls" tab in private Commons, through the private
   commons-api app `/api/apps/nfc-controls/` (tailnet only, owner only).
 - **Running is public:** the runner calls the public gateway `commons-public`
-  (Funnel :10000). It never calls the private API.
+  (Funnel :10000 today; the Cloudflare edge `tags.<DOMAIN>` after the edge cutover,
+  "Public edge (Cloudflare)" below). It never calls the private API.
 - Three action types: `open_url`, `log`, `note`. No forward, toggle or checklist.
 - Nothing runs on page load. The runner always shows one **Run** button. No auto-run.
 - Run history: per tag, the newest 200 runs or everything from the last 180 days,
@@ -23,6 +24,7 @@ Identical in `vekbui96/commons-api`, `vekbui96/commons-public`, `vekbui96/common
 | ---------------------------------------- | ----------------------------------------------------------------- |
 | Tag link (written on the tag)            | `https://vekbui96.github.io/commons/#/t/<id>?k=<key>`             |
 | Public gateway base (`VITE_NFC_GATEWAY`) | `https://server-pc.tail0e4194.ts.net:10000/public/v1`             |
+| Public gateway base, Cloudflare edge     | `https://tags.<DOMAIN>/public/v1` (after the edge cutover)        |
 | Static backup copy                       | `https://vekbui96.github.io/commons-nfc-tags/tags.json`           |
 | Private editor API                       | `https://server-pc.tail0e4194.ts.net:8445/api/apps/nfc-controls/` |
 
@@ -33,7 +35,10 @@ Identical in `vekbui96/commons-api`, `vekbui96/commons-public`, `vekbui96/common
 - The key is only ever in the page **hash** (`?k=` after `#`, never sent to Pages) and in
   the **`X-Tag-Key` request header**. Never in a query string, path or body.
 - The server builds `publicLink` from `COMMONS_NFC_PUBLIC_LINK_BASE` (default
-  `https://vekbui96.github.io/commons/#/t/`) + `id` + `?k=` + `key`.
+  `https://vekbui96.github.io/commons/#/t/`) + `id` + `?k=` + `key`. The tag link stays
+  on `vekbui96.github.io` even after a custom domain: a written tag must keep working if
+  the domain lapses (GitHub Pages redirects to a custom domain and the browser keeps the
+  `#` part).
 
 ## Action types
 
@@ -227,8 +232,12 @@ Base `https://server-pc.tail0e4194.ts.net:10000/public/v1` (Funnel :10000 →
   1 KB, a missing JSON content type. The runner shows "This tag isn't available."
 - `429 { "ok": false, "error": "rate_limited", "retryAfter": <seconds> }` and
   `503 { "ok": false, "error": "busy", "retryAfter": <seconds> }`.
-- **CORS:** only `Origin: https://vekbui96.github.io` gets
-  `Access-Control-Allow-Origin` (no wildcard, no credentials). A request with any other
+- **CORS:** only an allowed `Origin` gets `Access-Control-Allow-Origin`, set to that
+  exact origin (no wildcard, no credentials). Allowed: `https://vekbui96.github.io`,
+  always (written tags point there; never removed), plus `https://commons.<DOMAIN>` once
+  the front end moves to a custom domain. The list is `GATEWAY_ALLOWED_ORIGINS`
+  (comma-separated exact `https://` origins, no path, no wildcard; unset = the github.io
+  origin only; a malformed entry stops the start). A request with any other
   `Origin` gets `403 { "ok": false, "error": "origin_not_allowed" }`. Preflight allows
   methods `GET, POST` and headers `Content-Type, X-Tag-Key, Idempotency-Key`, max age
   600 s. Requests without `Origin` (curl) are served without CORS headers.
@@ -245,8 +254,40 @@ Base `https://server-pc.tail0e4194.ts.net:10000/public/v1` (Funnel :10000 →
 | per tag, `log` counts per UTC day | 500                   | run answers "Logged", code `capped`  |
 | whole gateway                     | 300 requests / minute | `503 busy`                           |
 
-The client IP is the last `X-Forwarded-For` entry, trusted only when the TCP peer is
-loopback (tailscaled's Funnel proxy). Otherwise the peer address.
+The client IP is the last `X-Forwarded-For` entry, trusted only when the TCP peer is a
+trusted proxy (`GATEWAY_TRUSTED_PROXIES`: loopback on Windows; in the docker-host VM the
+host `192.168.250.1` for the Funnel path and Caddy `172.30.0.10` for the Cloudflare
+edge). Otherwise the peer address. The gateway never reads `CF-Connecting-IP`.
+
+### Public edge (Cloudflare)
+
+Phase 2 of the server architecture plan. Status: **prepared, not live** until Ve picks
+`<DOMAIN>` (plan decision D2) and runs the edge cutover
+(`homelab/stacks/edge/README.md`).
+
+- **Same gateway, second front door.** `https://tags.<DOMAIN>/public/v1` reaches the
+  same container as Funnel, with the same routes, answers, headers and limits. Funnel
+  :10000 stays up in parallel for two weeks after the cutover, then goes.
+- Path: Cloudflare → tunnel (`cloudflared`, `172.30.0.11` on the VM's `edge` network) →
+  Caddy (`172.30.0.10`) → `commons-public:8792`. Nothing on server-pc listens to the
+  internet for it; the tunnel is outbound only.
+- Through the edge **only `/public/v1/*`** is routed. Anything else, including the root
+  `/health`, is `404 { "ok": false, "error": "not_found" }` from Caddy. Any other host
+  name is a bare `404`. Bodies over 4 KB are refused at the edge (`413`).
+- Client IP: Caddy believes `CF-Connecting-IP` only from cloudflared and sends it to the
+  gateway as the sole `X-Forwarded-For` entry. A client's own `X-Forwarded-For` or
+  `CF-Connecting-IP` never picks a rate-limit bucket.
+- Cloudflare never caches it (cache rule: bypass for `tags.<DOMAIN>`; every answer is
+  `Cache-Control: no-store`).
+- **Answers that come from Cloudflare, not the gateway:** while the tunnel or the VM is
+  down Cloudflare answers `502`/`503`/`530` with an HTML body, and its own rate-limit
+  rule answers `429`, maybe without CORS headers (the browser then sees a network
+  error). The runner treats any non-JSON answer like a network error: a `5xx`, `530` or
+  network error → the backup copy; a non-JSON `429` → `rate_limited` with `retryAfter`
+  from `Retry-After`, else 60.
+- **Front-end switch:** `VITE_NFC_GATEWAY` changes to the edge base only after the
+  cutover script reports `EDGE PASS`. Rollback = set it back to the Funnel base and
+  redeploy Pages.
 
 ## Hand-off files (commons-api ↔ commons-public)
 
