@@ -187,6 +187,47 @@ describe("CORS", () => {
   });
 });
 
+describe("CORS with a custom-domain origin (GATEWAY_ALLOWED_ORIGINS)", () => {
+  const CUSTOM = "https://commons.example.com";
+  it("echoes whichever allowed origin asked, and still refuses others", async () => {
+    const g = await start({ allowedOrigins: [PAGES, CUSTOM] });
+    for (const origin of [PAGES, CUSTOM]) {
+      const ok = await g.read("focus", { headers: { Origin: origin } });
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("access-control-allow-origin")).toBe(origin);
+      const pre = await g.call("OPTIONS", "/public/v1/nfc/t/focus/run", {
+        headers: { Origin: origin, "Access-Control-Request-Method": "POST" },
+      });
+      expect(pre.status).toBe(204);
+      expect(pre.headers.get("access-control-allow-origin")).toBe(origin);
+    }
+    for (const origin of [
+      "https://evil.example.com",
+      "http://commons.example.com",
+      `${CUSTOM}.evil.example`,
+    ]) {
+      const bad = await g.read("focus", { headers: { Origin: origin } });
+      expect(bad.status).toBe(403);
+      expect(bad.headers.get("access-control-allow-origin")).toBeNull();
+    }
+  });
+});
+
+describe("client IP behind the Cloudflare edge", () => {
+  it("never reads CF-Connecting-IP: a spoofed one does not pick the bucket", async () => {
+    const g = await start({ limits: { unavailablePerIpPerMinute: 2 } });
+    // Lock out 198.51.100.50 (as Caddy would forward it in X-Forwarded-For).
+    for (let i = 0; i < 4; i++) await g.read(`nope-${i}`, { ip: "198.51.100.50" });
+    expect((await g.read("focus", { ip: "198.51.100.50" })).status).toBe(429);
+    // Another visitor naming the locked address in CF-Connecting-IP is not affected.
+    const other = await g.read("focus", {
+      ip: "198.51.100.51",
+      headers: { "CF-Connecting-IP": "198.51.100.50" },
+    });
+    expect(other.status).toBe(200);
+  });
+});
+
 describe("idempotency", () => {
   it("replays the first answer for 10 minutes and records nothing", async () => {
     const g = await start();

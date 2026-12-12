@@ -46,7 +46,14 @@ export function writeSnapshot(file: string, tags: unknown[], extra = "") {
   writeFileSync(file, JSON.stringify({ version: 1, generatedAt: "2026-11-27T00:00:00.000Z", tags }) + extra);
 }
 
-export async function start(opts: { tags?: unknown[]; limits?: Partial<LimitsConfig>; store?: Store } = {}) {
+export async function start(
+  opts: {
+    tags?: unknown[];
+    limits?: Partial<LimitsConfig>;
+    store?: Store;
+    allowedOrigins?: readonly string[];
+  } = {},
+) {
   const dir = mkdtempSync(path.join(tmpdir(), "commons-public-"));
   const snapshotPath = path.join(dir, "public-tags.json");
   writeSnapshot(snapshotPath, opts.tags ?? TAGS);
@@ -60,6 +67,7 @@ export async function start(opts: { tags?: unknown[]; limits?: Partial<LimitsCon
     limits: new Limits({ ...DEFAULT_LIMITS, ...opts.limits }),
     now,
     log: (l) => logs.push(l),
+    ...(opts.allowedOrigins ? { allowedOrigins: opts.allowedOrigins } : {}),
   });
   const server: Server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config";
+import { loadConfig, parseAllowedOrigins, PAGES_ORIGIN } from "../src/config";
 import { parseTrustedProxies } from "../src/proxy";
 import { clientIp } from "../src/server";
 
@@ -75,5 +75,39 @@ describe("clientIp with a configured proxy", () => {
     expect(clientIp("172.30.0.11", "203.0.113.9", caddy)).toBe("172.30.0.11");
     // Default (no third argument) is unchanged: loopback only.
     expect(clientIp("172.30.0.10", "203.0.113.9")).toBe("172.30.0.10");
+  });
+});
+
+describe("GATEWAY_ALLOWED_ORIGINS", () => {
+  it("defaults to the Pages origin only", () => {
+    expect(loadConfig({}).allowedOrigins).toEqual([PAGES_ORIGIN]);
+    expect(parseAllowedOrigins("  ")).toEqual([PAGES_ORIGIN]);
+  });
+
+  it("adds exact https origins and always keeps the Pages origin", () => {
+    expect(parseAllowedOrigins("https://commons.example.com")).toEqual([
+      PAGES_ORIGIN,
+      "https://commons.example.com",
+    ]);
+    expect(
+      parseAllowedOrigins(`${PAGES_ORIGIN}, https://commons.example.com ,https://commons.example.com`),
+    ).toEqual([PAGES_ORIGIN, "https://commons.example.com"]);
+    expect(parseAllowedOrigins("https://commons.example.com:8443")).toContain(
+      "https://commons.example.com:8443",
+    );
+  });
+
+  it("refuses anything that is not an exact https origin", () => {
+    for (const bad of [
+      "http://commons.example.com",
+      "https://commons.example.com/",
+      "https://commons.example.com/commons",
+      "https://*.example.com",
+      "*",
+      "commons.example.com",
+      "https://Commons.Example.com",
+    ]) {
+      expect(() => parseAllowedOrigins(bad), bad).toThrow(/GATEWAY_ALLOWED_ORIGINS/);
+    }
   });
 });

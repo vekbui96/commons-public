@@ -46,15 +46,16 @@ test/           gateway tests through a real listener
 
 ## Config
 
-| Variable                  | Default                 | Notes                                                                                                              |
-| ------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GATEWAY_PORT`            | `8792`                  |                                                                                                                    |
-| `GATEWAY_HOST`            | `127.0.0.1`             | must be loopback; start fails otherwise                                                                            |
-| `GATEWAY_SNAPSHOT_PATH`   | `data/public-tags.json` | production: `D:\services\commons-public\snapshot\public-tags.json`                                                 |
-| `GATEWAY_DB_PATH`         | `data/public.db`        | production: `D:\services\commons-public\data\public.db`                                                            |
-| `NODE_ENV`                | unset                   | `production` on the service                                                                                        |
-| `GATEWAY_TRUSTED_PROXIES` | `loopback`              | peers whose `X-Forwarded-For` is believed: `loopback`, IPs, CIDRs, comma-separated                                 |
-| `GATEWAY_CONTAINER`       | unset                   | `1` only in the container image: allows a non-loopback `GATEWAY_HOST` and makes `GATEWAY_TRUSTED_PROXIES` required |
+| Variable                  | Default                 | Notes                                                                                                               |
+| ------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GATEWAY_PORT`            | `8792`                  |                                                                                                                     |
+| `GATEWAY_HOST`            | `127.0.0.1`             | must be loopback; start fails otherwise                                                                             |
+| `GATEWAY_SNAPSHOT_PATH`   | `data/public-tags.json` | production: `D:\services\commons-public\snapshot\public-tags.json`                                                  |
+| `GATEWAY_DB_PATH`         | `data/public.db`        | production: `D:\services\commons-public\data\public.db`                                                             |
+| `NODE_ENV`                | unset                   | `production` on the service                                                                                         |
+| `GATEWAY_TRUSTED_PROXIES` | `loopback`              | peers whose `X-Forwarded-For` is believed: `loopback`, IPs, CIDRs, comma-separated                                  |
+| `GATEWAY_CONTAINER`       | unset                   | `1` only in the container image: allows a non-loopback `GATEWAY_HOST` and makes `GATEWAY_TRUSTED_PROXIES` required  |
+| `GATEWAY_ALLOWED_ORIGINS` | unset (= Pages only)    | extra exact `https://` origins for CORS, comma-separated (e.g. `https://commons.<DOMAIN>`); Pages is always allowed |
 
 ## Hand-off files
 
@@ -72,7 +73,8 @@ test/           gateway tests through a real listener
 
 - Allowlisted routes only; `x-powered-by` off; `Cache-Control: no-store`, `nosniff`,
   `Referrer-Policy: no-referrer`, `CSP: default-src 'none'` on every answer.
-- CORS only for `https://vekbui96.github.io` (no credentials); any other `Origin` is
+- CORS only for `https://vekbui96.github.io` plus `GATEWAY_ALLOWED_ORIGINS` (exact
+  origins, no credentials; the matching origin is echoed); any other `Origin` is
   `403 origin_not_allowed`; preflight allows `Content-Type, X-Tag-Key, Idempotency-Key`.
 - Format checks before any lookup (id, 24-char key, idempotency key), 1 KB JSON body
   limit, JSON content type required, body ignored.

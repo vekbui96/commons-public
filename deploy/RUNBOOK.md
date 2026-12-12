@@ -125,6 +125,7 @@ gateway calling commons-api. CLAUDE.md forbids new routes and all outbound calls
 | Name                      | Secret | Today on server-pc (NSSM)                              | In the container                                                                             |
 | ------------------------- | ------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | `GATEWAY_TRUSTED_PROXIES` | no     | unset (= `loopback`)                                   | **required** from env_file: `loopback,<Caddy's edge IP>`                                     |
+| `GATEWAY_ALLOWED_ORIGINS` | no     | unset (= `https://vekbui96.github.io` only)            | env_file; `https://commons.<DOMAIN>` once the front end has a custom domain                  |
 | `NODE_ENV`                | no     | `production`                                           | pinned `production` by compose                                                               |
 | `GATEWAY_CONTAINER`       | no     | unset                                                  | pinned `1` by compose (and the image): allows the non-loopback bind, requires the line above |
 | `GATEWAY_HOST`            | no     | `127.0.0.1`                                            | pinned `0.0.0.0` by compose (overrides env_file)                                             |
@@ -323,8 +324,11 @@ or rolled-back attempt removes the old stopped container and moves leftover bind
 1. ~~Route while Funnel :10000 is the front door~~: decided, a VM port (`192.168.250.10:8792`)
    reached through a loopback portproxy (Funnel can't dial the internal switch directly); see
    "docker-host VM". Phase 2 (Caddy) replaces it later.
-2. Caddy's client-IP setup behind cloudflared (`trusted_proxies`, `Cf-Connecting-IP`), and a
-   pinned Caddy address on `edge` (homelab edge stack), so `GATEWAY_TRUSTED_PROXIES` names one IP.
+2. ~~Caddy's client-IP setup behind cloudflared~~: decided (2026-12-12). homelab `stacks/edge`
+   pins Caddy at `172.30.0.10` and cloudflared at `172.30.0.11`; Caddy trusts
+   `Cf-Connecting-IP` only from cloudflared and sends it as the sole `X-Forwarded-For`. In the
+   VM: `GATEWAY_TRUSTED_PROXIES=192.168.250.1,172.30.0.10` (Funnel path + edge path) while both
+   run. Cutover: `homelab/hosts/server-pc/edge-cutover.ps1`, runbook `homelab/stacks/edge/README.md`.
 3. ~~The hand-off option~~: option 2 (copy jobs) while commons-api is on Windows; option 1 once D8
    moves commons-api into the VM too.
 4. Backups: the hub's offsite backup (`D:\hub\scripts\offsite-backup.ps1`) snapshots
