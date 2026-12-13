@@ -410,6 +410,10 @@ and that this list covers every role the shared components use; nfc-controls' `t
   `--ok-bg`, `--warn`, `--warn-bg`, `--danger`, `--danger-hover`, `--danger-bg`, `--on-danger`.
 - **Surfaces and effects:** `--shadow-raised`, `--scrim`, `--scrollbar-thumb`.
 - **App tints** (the `ui-mark` tile): `--tint-{cobalt,indigo,steel,slate,stone}-{bg,fg}`.
+- **Riftbound domains and threat levels** (design system v1.1.0; the `ui-badge--domain-*` and
+  `ui-badge--threat-*` tones): `--domain-{fury,calm,mind,body,chaos,order}`,
+  `--domain-{fury,calm,mind,body,chaos,order}-{soft,fg}`, `--threat-{critical,high,medium,low}`,
+  `--threat-{critical,high,medium,low}-{bg,fg}`.
 - **Scales:** `--space-1` … `--space-24`; `--text-sm` … `--text-2xl`, `--text-display`;
   `--weight-regular`, `--weight-medium`, `--weight-semibold`; `--leading-tight`, `--leading-body`;
   `--radius-sm`, `--radius`, `--radius-lg`, `--radius-full`, `--hairline`; `--tap` (44px),
