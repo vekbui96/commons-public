@@ -41,5 +41,8 @@
   "nodeKit": {
     "version": "0.1.0",
     "tree": "aaa17858fa46c7577dafe7757c9efa573303abd602e11404af4ad62e342f575f"
+  },
+  "overrides": {
+    "tinypool": "^2.1.2"
   }
 }
